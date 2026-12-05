@@ -583,9 +583,113 @@ jobs:
         with:
           name: Emscripten Package
           path: d:\cesium\CesiumForUnityBuildProject\*.tgz
+  VisionOS:
+    needs: [QuickChecks]
+    runs-on: xcode-27
+    concurrency: mac
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            9.0.x
+            10.0.103
+      - name: Check Xcode and visionOS SDKs
+        run: |
+          xcodebuild -version
+          test "$(xcrun --sdk xros --show-sdk-version)" = 27.2
+          test "$(xcrun --sdk xrsimulator --show-sdk-version)" = 27.2
+      - name: Install Unity and visionOS Support
+        run: |
+          curl -fsSL https://unity.com/install.sh | bash
+          source ~/.bashrc
+          unity install 6000.6.11f1 --changeset 34837772f4f8 --accept-eula
+          unity install-modules -e 6000.6.11f1 -m visionos --accept-eula
+      - name: Configure Unity to Use the License Server
+        run: |
+          sudo mkdir -p "/Library/Application Support/Unity/config"
+          sudo chmod g+w "/Library/Application Support/Unity"
+          sudo chmod g+w "/Library/Application Support/Unity/config"
+          sudo echo '{"licensingServiceBaseUrl": "http://localhost:12331","enableEntitlementLicensing": true,"clientConnectTimeoutSec": 60,"clientHandshakeTimeoutSec": 120,"toolset":"UnityLicenseServer_16768262570522_9"}' > "/Library/Application Support/Unity/config/services-config.json"
+      - name: Create SSH tunnel to Unity License Server
+        env:
+          UNITY_LICENSE_SERVER_SSH_KEY: ${{ secrets.UNITY_LICENSE_SERVER_SSH_KEY }}
+        run: |
+          echo "$UNITY_LICENSE_SERVER_SSH_KEY" > ~/unity-client-ssh-key
+          chmod 600 ~/unity-client-ssh-key
+          # Without StrictHostKeyChecking, OpenSSH will sit forever waiting for local input to confirm the server key is ok.
+          # We don't really care if the server is authentic, because we're not sending anything sensitive to it.
+          # The license server VM's sshd_config also needed to be modified with the following options, in order to prevent
+          # the tunnel from being closed between here and when we're ready to use it.
+          #   TCPKeepAlive yes
+          #   ClientAliveInterval 30
+          #   ClientAliveCountMax 9999
+          ssh -fNT -o StrictHostKeyChecking=no -i ~/unity-client-ssh-key -L 127.0.0.1:12331:127.0.0.1:8080 unity-client@ec2-44-204-244-196.compute-1.amazonaws.com
+          sleep 5
+      - name: Test Connection to Unity License Server
+        run: |
+          wget http://127.0.0.1:12331/v1/admin/status
+          cat status
+          rm status
+      - name: Update the version in Cesium.cpp
+        run: |
+          export VERSION=$(jq -r ".version" package.json)
+          export COMMIT=$(git rev-parse --short HEAD)
+          sed -i '' 's/Cesium::version = "Development Build"/Cesium::version = "'$VERSION'"/g' native~/src/Runtime/Cesium.cpp
+          sed -i '' 's/Cesium::commit = "Unknown"/Cesium::commit = "'$COMMIT'"/g' native~/src/Runtime/Cesium.cpp
+          # Sanity check that the replacements happened
+          grep $VERSION native~/src/Runtime/Cesium.cpp
+          grep $COMMIT native~/src/Runtime/Cesium.cpp
+      - name: Prepare project and build both visionOS players
+        run: |
+          project="$RUNNER_TEMP/CesiumForUnityBuildProject"
+          package="$project/Packages/com.cesium.unity"
+          unity="/Applications/Unity/Hub/Editor/6000.6.11f1/Unity.app/Contents/MacOS/Unity"
+          "$unity" -batchmode -nographics -createProject "$project" -quit -logFile "$RUNNER_TEMP/UnityProjectSetup.log"
+          mkdir -p "$package"
+          rsync -a --exclude=.git "$GITHUB_WORKSPACE/" "$package/"
+          cd "$package"
+          dotnet publish Reinterop~ -o .
+          strings Reinterop.dll | grep -x RoslynSourceGenerator
+          export CESIUM_VCPKG_RELEASE_ONLY=TRUE
+
+          # Generate matching editor bindings with Unity 6. The bootstrap editor
+          # plug-in is local to this job because Xcode 27 no longer targets macOS 10.15.
+          "$unity" -batchmode -nographics -projectPath "$project" \
+            -executeMethod CesiumForUnity.BuildCesiumForUnity.CompileForEditorAndExit \
+            -logFile "$RUNNER_TEMP/UnityEditorBootstrap.log"
+          triplet=native~/vcpkg/triplets/arm64-osx-unity.cmake
+          sed 's/"10.15"/"14.0"/' "$triplet" > native~/vcpkg/triplets/arm64-osx-visionos-ci.cmake
+          cmake -S native~ -B native~/build-visionos-editor \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DVCPKG_TRIPLET=arm64-osx-visionos-ci
+          cmake --build native~/build-visionos-editor --target install --parallel
+
+          dotnet run --project Build~ package --unity-executable "$unity" --platform visionOS
+          for sdk in xros xrsimulator; do
+            tar -tzf "$project"/*.tgz | grep -F "package/Plugins/VisionOS/$sdk/libCesiumForUnityNative.a"
+          done
+      - name: Publish logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Native Build Logs - visionOS
+          path: |
+            ${{ runner.temp }}/UnityProjectSetup.log
+            ${{ runner.temp }}/UnityEditorBootstrap.log
+            ${{ runner.temp }}/CesiumForUnityBuildProject/Packages/com.cesium.unity/native~/build-*/build.log
+      - name: Publish visionOS package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: visionOS Package
+          path: ${{ runner.temp }}/CesiumForUnityBuildProject/*.tgz
   Combine:
     runs-on: ubuntu-latest
-    needs: [Windows, MacOS, Linux, Emscripten]
+    needs: [Windows, MacOS, Linux, Emscripten, VisionOS]
     steps:
       - name: Check out repository code
         uses: actions/checkout@v4
@@ -599,6 +703,16 @@ jobs:
       - name: Extract macOS build
         run: |
           cd combine/macos
+          tar xzf *.tgz
+          rm *.tgz
+      - name: Download visionOS build
+        uses: actions/download-artifact@v4
+        with:
+          name: visionOS Package
+          path: combine/visionos
+      - name: Extract visionOS build
+        run: |
+          cd combine/visionos
           tar xzf *.tgz
           rm *.tgz
       - name: Download Emscripten build
@@ -638,6 +752,9 @@ jobs:
           
           # Copy the everything. For files that exist in multiple packages, the Windows one will win.
           cp -r ../macos/* .
+          # Do not copy the temporary Unity 6 editor bootstrap binary.
+          mkdir -p package/Plugins
+          cp -r ../visionos/package/Plugins/VisionOS ../visionos/package/Plugins/VisionOS.meta package/Plugins/
           cp -r ../emscripten/* .
           cp -r ../linux/* .
           cp -r ../windows/* .
@@ -654,6 +771,13 @@ jobs:
           do
             mkdir -p $(dirname "../merged/$file")
             cp "$file" "../merged/$file"
+          done;
+
+          cd ../visionos
+          for file in $(find package/Source/generated -name '*.cs');
+          do
+            mkdir -p $(dirname "../merged/$file")
+            cat "$file" >> "../merged/$file"
           done;
 
           cd ../emscripten

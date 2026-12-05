@@ -109,6 +109,46 @@ namespace CesiumForUnity
             EditorApplication.Exit(0);
         }
 
+#if UNITY_6000_0_OR_NEWER
+        public static void CompileForVisionOSDeviceAndExit()
+        {
+            CompileForVisionOSAndExit(VisionOSSdkVersion.Device);
+        }
+
+        public static void CompileForVisionOSSimulatorAndExit()
+        {
+            CompileForVisionOSAndExit(VisionOSSdkVersion.Simulator);
+        }
+
+        private static void CompileForVisionOSAndExit(VisionOSSdkVersion sdk)
+        {
+            VisionOSSdkVersion previousSdk = PlayerSettings.VisionOS.sdkVersion;
+            string output = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+
+            try
+            {
+                PlayerSettings.VisionOS.sdkVersion = sdk;
+                PlayerSettings.SetScriptingBackend(BuildTargetGroup.VisionOS, ScriptingImplementation.IL2CPP);
+                BuildPlayer(BuildTargetGroup.VisionOS, BuildTarget.VisionOS, output, false);
+
+                string project = Directory.GetDirectories(Path.Combine(output, "game"), "*.xcodeproj").Single();
+                using var xcode = System.Diagnostics.Process.Start("xcodebuild",
+                    $"-project \"{project}\" -sdk {CesiumVisionOSBuildProcessor.Sdk} CODE_SIGNING_ALLOWED=NO");
+                xcode.WaitForExit();
+                if (xcode.ExitCode != 0)
+                    throw new Exception($"xcodebuild failed for {CesiumVisionOSBuildProcessor.Sdk} ({xcode.ExitCode})");
+            }
+            finally
+            {
+                PlayerSettings.VisionOS.sdkVersion = previousSdk;
+                if (Directory.Exists(output))
+                    Directory.Delete(output, true);
+            }
+
+            EditorApplication.Exit(0);
+        }
+#endif
+
         public static void CompileForWindowsAndExit()
         {
             CompileCesiumForUnityNative.ExitAfterCompile = true;

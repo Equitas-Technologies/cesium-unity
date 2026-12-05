@@ -23,6 +23,7 @@ namespace Build
             "Editor",
             "Android",
             "iOS",
+            "visionOS",
             "Linux",
             "macOS",
             "UWP",
@@ -353,6 +354,40 @@ namespace Build
                     // Clean the generated code directory.
                     Directory.Delete(generatedPath, true);
                     Directory.CreateDirectory(generatedPath);
+                }
+
+                if (options.Platforms.Contains("visionOS"))
+                {
+                    foreach (string sdk in new[] { "Device", "Simulator" })
+                    {
+                        Console.WriteLine($"**** Compiling for visionOS {sdk} Player");
+                        unity.Run(new[]
+                        {
+                            "-batchmode",
+                            "-nographics",
+                            "-projectPath",
+                            Utility.ProjectRoot,
+                            "-buildTarget",
+                            "VisionOS",
+                            "-executeMethod",
+                            $"CesiumForUnity.BuildCesiumForUnity.CompileForVisionOS{sdk}AndExit"
+                        });
+
+                        // Reinterop emits the same managed ABI for both visionOS SDK variants.
+                        if (sdk == "Device")
+                        {
+                            if (!Directory.Exists(generatedPath) ||
+                                !Directory.EnumerateFiles(generatedPath, "*.cs", SearchOption.AllDirectories).Any())
+                                throw new InvalidOperationException("The visionOS device build did not generate Reinterop bindings.");
+
+                            AddGeneratedFiles("!UNITY_EDITOR && UNITY_VISIONOS", generatedPath, outputGeneratedPath);
+                        }
+
+                        // Unity can reuse the device's managed build for the simulator.
+                        if (Directory.Exists(generatedPath))
+                            Directory.Delete(generatedPath, true);
+                        Directory.CreateDirectory(generatedPath);
+                    }
                 }
 
                 Console.WriteLine("**** Copying the rest of the package");

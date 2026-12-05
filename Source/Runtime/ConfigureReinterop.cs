@@ -32,6 +32,8 @@ namespace CesiumForUnity
         public const string CppOutputPath = "../../native~/generated-Editor";
 #elif UNITY_ANDROID
         public const string CppOutputPath = "../../native~/generated-Android";
+#elif UNITY_VISIONOS
+        public const string CppOutputPath = "../../native~/generated-VisionOS";
 #elif UNITY_IOS
         public const string CppOutputPath = "../../native~/generated-iOS";
 #elif UNITY_WSA
@@ -50,7 +52,7 @@ namespace CesiumForUnity
         public const string BaseNamespace = "DotNet";
 
         // The name of the DLL or SO containing the C++ code.
-#if (UNITY_IOS || UNITY_WEBGL) && !UNITY_EDITOR
+#if (UNITY_IOS || UNITY_VISIONOS || UNITY_WEBGL) && !UNITY_EDITOR
         public const string NativeLibraryName = "__Internal";
 #else
         public const string NativeLibraryName = "CesiumForUnityNative";

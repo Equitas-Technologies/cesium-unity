@@ -156,3 +156,26 @@ You can also run the Cesium for Unity tests when the plugin is installed from th
 ```
 "testables": ["com.cesium.unity"]
 ```
+
+
+## Building the visionOS player plug-ins {#building-visionos}
+
+For visionOS builds, use Unity 6 with the visionOS Build Support module,
+Apple silicon, Xcode 27.2 with both visionOS SDKs installed, and CMake 3.28 or
+newer. Build or obtain the macOS editor plug-in for the same Cesium revision
+first, using the macOS toolchain. Xcode 27.2 is for the visionOS player
+builds and is not used to build the macOS 10.15 editor plug-in. Select Xcode
+in the shell before launching the visionOS packager:
+
+```bash
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+xcrun --sdk xros --show-sdk-version
+xcrun --sdk xrsimulator --show-sdk-version
+dotnet run --project Build~ package --unity-version 6000.6.11f1 --platform visionOS
+```
+
+The `visionOS` packaging option exports and links both the Device and
+Simulator configurations. It includes separate ARM64 native archives under
+`Plugins/VisionOS/xros` and `Plugins/VisionOS/xrsimulator`. Unity selects the
+matching archives from the Player Settings SDK selection. Do not reuse iOS
+libraries for either SDK.

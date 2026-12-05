@@ -81,7 +81,7 @@ namespace CesiumForUnity
         {
             // Clear the generated code (if we're told where it is) in case there's something hanging around from a previous build.
             string? deletePath = Environment.GetEnvironmentVariable("CESIUM_GENERATED_CODE_PATH_DELETE_BEFORE_BUILD");
-            if (!String.IsNullOrEmpty(deletePath))
+            if (!String.IsNullOrEmpty(deletePath) && Directory.Exists(deletePath))
             {
                 Directory.Delete(deletePath, true);
             }
@@ -127,6 +127,9 @@ namespace CesiumForUnity
                 case BuildTarget.StandaloneWindows64:
                 case BuildTarget.WSAPlayer:
                     return $"{baseName}.dll";
+#if UNITY_6000_0_OR_NEWER
+                case BuildTarget.VisionOS:
+#endif
                 case BuildTarget.iOS:
                     return $"lib{baseName}.a";
                 case BuildTarget.StandaloneOSX:
@@ -161,6 +164,9 @@ namespace CesiumForUnity
             importer.SetCompatibleWithAnyPlatform(false);
             importer.SetCompatibleWithEditor(false);
             importer.SetCompatibleWithPlatform(library.Platform, true);
+
+            if (IsVisionOS(library.Platform))
+                importer.SetPlatformData(library.Platform, "CPU", "ARM64");
 
             if (library.Platform == BuildTarget.Android ||
                 library.Platform == BuildTarget.StandaloneOSX)
@@ -370,6 +376,21 @@ namespace CesiumForUnity
                 library.ExtraConfigureArgs.Add("-DOSX_DEPLOYMENT_TARGET=12");
             }
 
+#if UNITY_6000_0_OR_NEWER
+            if (IsVisionOS(platform.platform))
+            {
+                string sdk = CesiumVisionOSBuildProcessor.Sdk;
+                library.BuildDirectory += "-" + sdk;
+                library.InstallDirectory = Path.Combine(library.InstallDirectory, sdk);
+                library.ExtraConfigureArgs.Add("-DCMAKE_SYSTEM_NAME=visionOS");
+                library.ExtraConfigureArgs.Add("-DCMAKE_OSX_SYSROOT=" + sdk);
+                library.ExtraConfigureArgs.Add("-DCMAKE_OSX_ARCHITECTURES=arm64");
+                string deploymentTarget = PlayerSettings.VisionOS.targetOSVersionString;
+                if (Version.TryParse(deploymentTarget, out _))
+                    library.ExtraConfigureArgs.Add("-DCMAKE_OSX_DEPLOYMENT_TARGET=" + deploymentTarget);
+            }
+#endif
+
             if (platform.platform == BuildTarget.StandaloneOSX)
             {
                 if (cpu != null)
@@ -414,6 +435,15 @@ namespace CesiumForUnity
             return platformGroup == BuildTargetGroup.Unknown && platform == BuildTarget.NoTarget;
         }
 
+        private static bool IsVisionOS(BuildTarget platform)
+        {
+#if UNITY_6000_0_OR_NEWER
+            return platform == BuildTarget.VisionOS;
+#else
+            return false;
+#endif
+        }
+
         private static bool IsIOS(BuildTargetGroup platformGroup, BuildTarget platform)
         {
             return platformGroup == BuildTargetGroup.iOS && platform == BuildTarget.iOS;
@@ -428,6 +458,8 @@ namespace CesiumForUnity
         {
             if (IsEditor(platformGroup, platform))
                 return "Editor";
+            else if (IsVisionOS(platform))
+                return "VisionOS";
             else if (IsIOS(platformGroup, platform))
                 return "iOS";
             // Make sure we use "WSA" and not "Metro"
@@ -443,7 +475,7 @@ namespace CesiumForUnity
             return Path.Combine(packagePath, "Plugins", GetDirectoryNameForPlatform(platform));
         }
 
-        // Web and iOS builds use static libraries (.a files) that need to be marked as only
+        // Web, iOS and visionOS builds use static libraries (.a files) that need to be marked as only
         // compatible with their respective platform. This is normally done in OnPostprocessAllAssets, but
         // that only includes the main libCesiumForUnityNative.a library, not the other
         // static libraries.
@@ -476,7 +508,7 @@ namespace CesiumForUnity
                     importer.SetCompatibleWithAnyPlatform(false);
 
                     // Exclude from all platforms before enabling the desired one.
-                    // This ensures the library is ONLY active on WebGL.
+                    // This ensures the library is only active on its target platform.
                     importer.SetCompatibleWithPlatform(BuildTarget.Android, false);
                     importer.SetCompatibleWithPlatform(BuildTarget.StandaloneWindows, false);
                     importer.SetCompatibleWithPlatform(BuildTarget.StandaloneWindows64, false);
@@ -492,6 +524,11 @@ namespace CesiumForUnity
                     importer.SetCompatibleWithPlatform(BuildTarget.WebGL, supportsWebGL);
                     importer.SetCompatibleWithPlatform(BuildTarget.iOS, supportsIOS);
 
+#if UNITY_6000_0_OR_NEWER
+                    importer.SetCompatibleWithPlatform(BuildTarget.VisionOS, IsVisionOS(library.Platform));
+                    if (IsVisionOS(library.Platform))
+                        importer.SetPlatformData(BuildTarget.VisionOS, "CPU", "ARM64");
+#endif
                     importer.SaveAndReimport();
                 }
             }
@@ -559,7 +596,7 @@ namespace CesiumForUnity
                 {
                     ProcessStartInfo startInfo = new ProcessStartInfo();
                     startInfo.UseShellExecute = false;
-                    if (library.Platform == BuildTarget.StandaloneOSX || library.Platform == BuildTarget.iOS)
+                    if (library.Platform == BuildTarget.StandaloneOSX || library.Platform == BuildTarget.iOS || IsVisionOS(library.Platform))
                     {
                         startInfo.FileName = File.Exists("/Applications/CMake.app/Contents/bin/cmake") ? "/Applications/CMake.app/Contents/bin/cmake" : "cmake";
                     }
@@ -607,9 +644,9 @@ namespace CesiumForUnity
                     List<string> args = new List<string>()
                     {
                         "-B",
-                        library.BuildDirectory,
+                        $"\"{library.BuildDirectory}\"",
                         "-S",
-                        library.SourceDirectory,
+                        $"\"{library.SourceDirectory}\"",
                         "-DEDITOR=false",
                         $"-DCMAKE_BUILD_TYPE={library.Configuration}",
                         $"-DCMAKE_INSTALL_PREFIX=\"{library.InstallDirectory}\"",
@@ -667,10 +704,14 @@ namespace CesiumForUnity
 
                     // Refresh the asset database for platforms that use static linking so the Unity
                     // builder can find the libraries.
-                    if (library.Platform == BuildTarget.iOS || library.Platform == BuildTarget.WebGL)
+                    if (library.Platform == BuildTarget.iOS || library.Platform == BuildTarget.WebGL || IsVisionOS(library.Platform))
                     {
                         AssetDatabase.Refresh();
                         SetStaticLibrariesPlatform(library);
+#if UNITY_6000_0_OR_NEWER
+                        if (IsVisionOS(library.Platform))
+                            CesiumVisionOSBuildProcessor.ConfigurePluginSelection();
+#endif
                     }
                 }
             }

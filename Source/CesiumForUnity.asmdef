@@ -13,6 +13,7 @@
         "iOS",
         "LinuxStandalone64",
         "macOSStandalone",
+        "VisionOS",
         "WSA",
         "WebGL",
         "WindowsStandalone64"
