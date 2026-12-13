@@ -31,7 +31,7 @@ struct CesiumPrimitiveInfo {
   /**
    * @brief The mode of the glTF primitive.
    */
-  int32_t mode = CesiumGltf::MeshPrimitive::Mode::TRIANGLES;
+  int32_t mode = -1; // Set only for successfully populated meshes.
 
   /**
    * @brief Whether or not the primitive contains translucent vertex

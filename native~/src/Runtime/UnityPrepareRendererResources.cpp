@@ -1,6 +1,7 @@
 #include "UnityPrepareRendererResources.h"
 
 #include "CesiumFeaturesMetadataUtility.h"
+#include "MeshValidation.h"
 #include "TextureLoader.h"
 #include "TilesetMaterialProperties.h"
 #include "UnityLifetime.h"
@@ -545,26 +546,23 @@ void loadPrimitive(
   using namespace DotNet::Unity::Collections::LowLevel::Unsafe;
 
   CESIUM_TRACE("Cesium::loadPrimitive<T>");
-  int32_t indexCount = static_cast<int32_t>(indicesView.size());
+  int groupSize;
   switch (primitive.mode) {
   case MeshPrimitive::Mode::POINTS:
+    groupSize = 1;
     break;
   case MeshPrimitive::Mode::LINES:
-    if (indexCount < 2) {
-      return;
-    }
+    groupSize = 2;
     break;
   case MeshPrimitive::Mode::TRIANGLES:
-    if (indexCount < 3) {
-      return;
-    }
+    groupSize = 3;
     break;
   default:
-    // The options set in Cesium3DTilesetImpl::LoadTileset should ensure we only
-    // receive supported primitive modes.
-    CESIUM_ASSERT(false);
     return;
   }
+  if (!validIndices(indicesView, positionView.size(), groupSize))
+    return;
+  const int32_t indexCount = int32_t(indicesView.size());
 
   const CesiumGltf::Material* pMaterial =
       Model::getSafe(&gltf.materials, primitive.material);
@@ -992,8 +990,9 @@ void populateMeshData(
 
         generateMipMapsForPrimitive(pModel, primitive);
 
-        if (primitive.indices < 0 ||
-            primitive.indices >= gltf.accessors.size()) {
+        if (primitive.indices == -1) {
+          if (positionView.size() <= 0 || positionView.size() > INT32_MAX)
+            return;
           int32_t indexCount = static_cast<int32_t>(positionView.size());
           if (indexCount > std::numeric_limits<std::uint16_t>::max()) {
             loadPrimitive<std::uint32_t>(
@@ -1023,6 +1022,8 @@ void populateMeshData(
                 positionView);
           }
         } else {
+          if (size_t(primitive.indices) >= gltf.accessors.size())
+            return;
           const Accessor& indexAccessorGltf = gltf.accessors[primitive.indices];
           switch (indexAccessorGltf.componentType) {
           case Accessor::ComponentType::BYTE: {
@@ -1286,9 +1287,6 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
     meshes.Item(i, unityMesh);
   }
 
-  // TODO: Validate indices in the worker thread, and then ask Unity
-  // not to do it here by setting
-  // MeshUpdateFlags::DontValidateIndices.
   UnityEngine::Mesh::ApplyAndDisposeWritableMeshData(
       meshDataArray,
       meshes,
@@ -1320,6 +1318,7 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
       // Don't attempt to bake a physics mesh from points, lines, or
       // an invalid triangle mesh.
       switch (meshModes[i]) {
+      case -1:
       case CesiumGltf::MeshPrimitive::Mode::POINTS:
       case CesiumGltf::MeshPrimitive::Mode::LINES:
         continue;
@@ -1978,6 +1977,8 @@ void* UnityPrepareRendererResources::prepareInMainThread(
 
   const bool createPhysicsMeshes = tilesetComponent.createPhysicsMeshes();
 
+  std::vector<CesiumPrimitiveInfo> renderedMeshes;
+  renderedMeshes.reserve(meshes.Length());
   int32_t meshIndex = 0;
   int32_t primitiveInfoIndex = 0;
 
@@ -2014,6 +2015,8 @@ void* UnityPrepareRendererResources::prepareInMainThread(
        &pModelGameObject,
        &tileTransform,
        &meshIndex,
+       &renderedMeshes,
+       &pLoadThreadResult,
        &primitiveInfoIndex,
        &tilesetComponent,
        pCoordinateSystem,
@@ -2045,11 +2048,8 @@ void* UnityPrepareRendererResources::prepareInMainThread(
           }
         }
 
-        if (primitiveInfo.gsplatIndex == -1 &&
-            primitive
-                .hasExtension<CesiumGltf::ExtensionKhrGaussianSplatting>()) {
-          // An invalid (non-POINTS) splat primitive was given an empty mesh
-          // in the load thread; there is nothing to show.
+        if (currentMeshIndex >= 0 && primitiveInfo.mode == -1) {
+          UnityLifetime::Destroy(meshes[currentMeshIndex]);
           return;
         }
 
@@ -2193,6 +2193,9 @@ void* UnityPrepareRendererResources::prepareInMainThread(
           }
         }
 
+        renderedMeshes.emplace_back(std::move(
+            pLoadThreadResult->primitiveInfos[currentPrimitiveInfoIndex]));
+
         // For backwards compatibility.
         if (metadataComponent != nullptr) {
           metadataComponent.NativeImplementation().addMetadata(
@@ -2230,7 +2233,7 @@ void* UnityPrepareRendererResources::prepareInMainThread(
 
   CesiumGltfGameObject* pCesiumGameObject = new CesiumGltfGameObject{
       std::move(pModelGameObject),
-      std::move(pLoadThreadResult->primitiveInfos)};
+      std::move(renderedMeshes)};
 
   return pCesiumGameObject;
 }
