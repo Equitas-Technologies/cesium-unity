@@ -17,9 +17,12 @@ namespace CesiumForUnity
 
         private static readonly List<Lease> _leases = new List<Lease>();
 
+        internal static bool enabled = true;
+        internal static int pendingReleases => _leases.Count;
+
         public static IntPtr GetDeviceTexture(TextureFormat format)
         {
-            if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal ||
+            if (!enabled || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal ||
                 !SystemInfo.supportsGraphicsFence || !SystemInfo.SupportsTextureFormat(format))
                 return IntPtr.Zero;
 

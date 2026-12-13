@@ -1,6 +1,7 @@
 #include "TextureLoader.h"
 #include "TextureUpload.h"
 #include "UnityLifetime.h"
+#include "UploadProfile.h"
 #ifdef CESIUM_SHARED_METAL_TEXTURES
 #include "SharedMetalTexture.h"
 #endif
@@ -80,7 +81,11 @@ getUncompressedPixelFormat(const CesiumImage::ImageAsset& image) {
 UnityEngine::Texture
 TextureLoader::loadTexture(const CesiumImage::ImageAsset& image, bool sRGB) {
   CESIUM_TRACE("TextureLoader::loadTexture");
-  if (!textureUploadSize(image))
+  const auto uploadSize = textureUploadSize(image);
+#ifdef CESIUM_PROFILE_UPLOADS
+  UploadProfile profile{"texture-unity", uploadSize};
+#endif
+  if (!uploadSize)
     return UnityEngine::Texture(nullptr);
 
   std::int32_t mipCount =
@@ -95,8 +100,12 @@ TextureLoader::loadTexture(const CesiumImage::ImageAsset& image, bool sRGB) {
 
 #ifdef CESIUM_SHARED_METAL_TEXTURES
   auto shared = trySharedMetalTexture(image, textureFormat, sRGB);
-  if (shared != nullptr)
+  if (shared != nullptr) {
+#ifdef CESIUM_PROFILE_UPLOADS
+    profile.label = "texture-metal";
+#endif
     return shared;
+  }
 #endif
 
   UnityEngine::Texture2D

@@ -28,7 +28,7 @@ public class TestLocalTile
         {'mode':0,'attributes':{'POSITION':0,'COLOR_0':7,'KHR_gaussian_splatting:ROTATION':7,'KHR_gaussian_splatting:SCALE':8},'extensions':{'KHR_gaussian_splatting':{}}},
         {'attributes':{'POSITION':0,'NORMAL':99,'TEXCOORD_0':99,'_CESIUMOVERLAY_0':99,'TEXCOORD_1':6},'material':1}";
 
-    private static void WriteTile(string directory, string primitives)
+    private static void WriteTile(string directory, string primitives, bool textured = false)
     {
         File.WriteAllText(Path.Combine(directory, "tileset.json"), Tileset.Replace('\'', '"'));
         const string model = @"{
@@ -50,6 +50,8 @@ public class TestLocalTile
                        {'pbrMetallicRoughness':{'baseColorTexture':{'index':1,'texCoord':1}}}],
           'meshes':[{'primitives':[PRIMITIVES]}]}";
         string json = model.Replace("PRIMITIVES", primitives).Replace('\'', '"');
+        if (textured)
+            json = json.Replace("data:image/png;base64,AQIDBA==", "texture.png");
         json = json.PadRight((json.Length + 3) & ~3);
         using var writer = new BinaryWriter(File.Create(Path.Combine(directory, "tile.glb")));
         writer.Write(0x46546C67);
@@ -76,19 +78,71 @@ public class TestLocalTile
         return Load(true, 0);
     }
 
+    [UnityTest, Explicit("Run with CESIUM_PROFILE_UPLOADS in an isolated player or Editor")]
+    public IEnumerator ProfileBatches()
+    {
+        foreach (int count in new[] { 4, 256 })
+        {
+            for (int repeat = 0; repeat < 6; ++repeat)
+            {
+                yield return Load(false, count);
+                yield return Load(true, count);
+            }
+        }
+    }
+
+    [UnityTest, Explicit("Requires the shared Metal texture prototype")]
+    public IEnumerator ProfileMetalEviction()
+    {
+        bool previous = CesiumMetalTexture.enabled;
+        try
+        {
+            for (int repeat = 0; repeat < 6; ++repeat)
+            {
+                foreach (bool shared in new[] { false, true })
+                {
+                    CesiumMetalTexture.enabled = shared;
+                    yield return Load(false, 1);
+                    double end = Time.realtimeSinceStartupAsDouble + 10;
+                    while (CesiumMetalTexture.pendingReleases > 0)
+                    {
+                        Assert.Less(Time.realtimeSinceStartupAsDouble, end);
+                        yield return null;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            CesiumMetalTexture.enabled = previous;
+        }
+    }
+
     private static IEnumerator Load(bool batch, int count)
     {
         bool previous = Helpers.batchPrimitives;
         string path = Directory.CreateDirectory(Path.Combine(Application.temporaryCachePath,
             Guid.NewGuid().ToString())).FullName;
         var scene = SceneManager.CreateScene("Local tile");
+        AsyncOperation unload;
         var root = new GameObject("Local tile test");
         SceneManager.MoveGameObjectToScene(root, scene);
         int before = Resources.FindObjectsOfTypeAll<Gsplat.GsplatAssetSpark>().Length;
         try
         {
             Helpers.batchPrimitives = batch;
-            WriteTile(path, count == 0 ? Mixed : string.Join(",", Enumerable.Repeat(Triangle, count)));
+            if (count == 1)
+            {
+                var texture = new Texture2D(1024, 1024, TextureFormat.RGBA32, false);
+                var pixels = texture.GetRawTextureData<Color32>();
+                for (int i = 0; i < pixels.Length; ++i)
+                    pixels[i] = new Color32(255, 32, 64, 255);
+                File.WriteAllBytes(Path.Combine(path, "texture.png"), texture.EncodeToPNG());
+                UnityEngine.Object.Destroy(texture);
+                WriteTile(path, @"{'attributes':{'POSITION':0,'TEXCOORD_1':6},'indices':1,'material':0}", true);
+            }
+            else
+                WriteTile(path, count == 0 ? Mixed : string.Join(",", Enumerable.Repeat(Triangle, count)));
             root.AddComponent<CesiumGeoreference>().SetOriginLongitudeLatitudeHeight(0, 0, 0);
             var camera = new GameObject().AddComponent<Camera>();
             camera.transform.SetParent(root.transform, false);
@@ -106,13 +160,33 @@ public class TestLocalTile
             tileset.OnTileGameObjectCreated += go => tile = go;
             if (count == 0)
                 LogAssert.Expect(LogType.Error, "Mesh primitive has no 'KHR_gaussian_splatting:SH_DEGREE_0_COEF_0' attribute and no 'COLOR_0' fallback");
+            double maxFrame = 0;
+            double last = Time.realtimeSinceStartupAsDouble;
             child.SetActive(true);
             double end = Time.realtimeSinceStartupAsDouble + 15;
             while (!tile && Time.realtimeSinceStartupAsDouble < end)
+            {
                 yield return null;
+                double now = Time.realtimeSinceStartupAsDouble;
+                maxFrame = Math.Max(maxFrame, now - last);
+                last = now;
+            }
+            Debug.Log($"CesiumTileFrame,{count},{batch},{maxFrame * 1000:F3}");
             Assert.IsNotNull(tile);
             Assert.AreEqual(scene, tile.scene);
             Assert.AreEqual(count == 0 ? 3 : count, tile.transform.childCount);
+            if (count == 1)
+            {
+                var material = tile.GetComponentInChildren<MeshRenderer>(true).sharedMaterial;
+                Texture uploaded = material.GetTexture("_baseColorTexture");
+                Assert.IsNotNull(uploaded);
+                Assert.AreEqual(11, uploaded.mipmapCount);
+                Assert.AreEqual(CesiumMetalTexture.enabled ? 1 : 0, CesiumMetalTexture.pendingReleases);
+                // Submit a draw, then evict without waiting for GPU completion.
+                var target = RenderTexture.GetTemporary(64, 64);
+                Graphics.Blit(uploaded, target);
+                RenderTexture.ReleaseTemporary(target);
+            }
             if (count == 0)
             {
                 var meshes = tile.GetComponentsInChildren<MeshFilter>(true);
@@ -132,9 +206,10 @@ public class TestLocalTile
         finally
         {
             Helpers.batchPrimitives = previous;
-            SceneManager.UnloadSceneAsync(scene);
+            unload = SceneManager.UnloadSceneAsync(scene);
             Directory.Delete(path, true);
         }
+        yield return unload;
     }
 }
 #endif

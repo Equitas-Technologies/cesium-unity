@@ -28,6 +28,9 @@ struct CreateModelOptions {
  * Unity MeshData.
  */
 struct CesiumPrimitiveInfo {
+#ifdef CESIUM_PROFILE_UPLOADS
+  size_t meshBytes = 0;
+#endif
   /**
    * @brief The mode of the glTF primitive.
    */

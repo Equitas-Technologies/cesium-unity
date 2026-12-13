@@ -7,6 +7,7 @@
 #include "UnityLifetime.h"
 #include "UnityPrepareGaussianSplatResource.h"
 #include "UnityTransforms.h"
+#include "UploadProfile.h"
 
 #include <Cesium3DTiles/TileRefine.h>
 #include <Cesium3DTilesSelection/Tile.h>
@@ -513,6 +514,9 @@ void applyBufferedMeshData(
     return;
   }
 
+#ifdef CESIUM_PROFILE_UPLOADS
+  UploadProfile profile{"web-copy", data.indices.size() + data.vertices.size()};
+#endif
   UnityMeshDataWriter writer(meshData);
   void* pIndices = writer.setIndexBuffer(data.indexCount, data.indexFormat);
   std::memcpy(pIndices, data.indices.data(), data.indices.size());
@@ -876,6 +880,9 @@ void loadPrimitive(
     subMeshDescriptor.topology = MeshTopology::Triangles;
     break;
   }
+#ifdef CESIUM_PROFILE_UPLOADS
+  primitiveInfo.meshBytes = stride * vertexCount + sizeof(TIndex) * indexCount;
+#endif
   primitiveInfo.mode = primitive.mode;
 
   subMeshDescriptor.indexStart = 0;
@@ -1299,10 +1306,20 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
     meshes.Item(i, unityMesh);
   }
 
+#ifdef CESIUM_PROFILE_UPLOADS
+  size_t meshBytes = 0;
+  for (const auto& info : workerResult.meshDataResult.primitiveInfos)
+    meshBytes += info.meshBytes;
+  {
+    UploadProfile profile{"mesh-apply", meshBytes};
+#endif
   UnityEngine::Mesh::ApplyAndDisposeWritableMeshData(
       meshDataArray,
       meshes,
       UnityEngine::Rendering::MeshUpdateFlags::Default);
+#ifdef CESIUM_PROFILE_UPLOADS
+  }
+#endif
 
   // TODO: we should be able to do this in the worker thread, even if
   // we have to do it manually.
@@ -1940,6 +1957,9 @@ void releaseUploadedImagePixels(Model& model) {
 void* UnityPrepareRendererResources::prepareInMainThread(
     Cesium3DTilesSelection::Tile& tile,
     void* pLoadThreadResult_) {
+#ifdef CESIUM_PROFILE_UPLOADS
+  UploadProfile profile{"tile"};
+#endif
   std::unique_ptr<LoadThreadResult> pLoadThreadResult(
       static_cast<LoadThreadResult*>(pLoadThreadResult_));
 
@@ -2049,6 +2069,9 @@ void* UnityPrepareRendererResources::prepareInMainThread(
       [](const CesiumPrimitiveInfo& info) { return info.mode != -1; }));
   auto batch = CesiumForUnity::Helpers::CreatePrimitiveBatch(
       this->_tilesetGameObject, accepted);
+#ifdef CESIUM_PROFILE_UPLOADS
+  profile.label = batch == nullptr ? "tile" : "tile-batch";
+#endif
   int32_t nextObject = 0;
   ScopeGuard unused([&]() {
     if (batch != nullptr) {

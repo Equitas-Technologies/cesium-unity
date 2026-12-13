@@ -350,3 +350,8 @@ if(APPLE AND CESIUM_SHARED_METAL_TEXTURES AND CMAKE_OSX_ARCHITECTURES STREQUAL "
   target_compile_definitions(CesiumForUnityNative PRIVATE CESIUM_SHARED_METAL_TEXTURES)
   target_link_libraries(CesiumForUnityNative PRIVATE "-framework Metal" "-framework Foundation")
 endif()
+
+option(CESIUM_PROFILE_UPLOADS "Log mesh, texture and tile main-thread CPU timings" OFF)
+if(CESIUM_PROFILE_UPLOADS)
+  target_compile_definitions(CesiumForUnityNative PRIVATE CESIUM_PROFILE_UPLOADS)
+endif()
