@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CesiumImpl.h"
+#include "PendingToken.h"
 
 #include <CesiumAsync/AsyncSystem.h>
 #include <CesiumIonClient/Token.h>
@@ -48,12 +49,7 @@ public:
   void SpecifyToken(const DotNet::CesiumForUnity::SelectIonTokenWindow& window);
 
 private:
-  std::optional<CesiumAsync::Promise<std::optional<CesiumIonClient::Token>>>
-      _promise;
-  std::optional<
-      CesiumAsync::SharedFuture<std::optional<CesiumIonClient::Token>>>
-      _future;
-
+  std::shared_ptr<PendingToken> _selection;
   std::vector<std::shared_ptr<CesiumIonClient::Token>> _tokens;
 };
 } // namespace CesiumForUnityNative

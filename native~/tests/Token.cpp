@@ -1,3 +1,4 @@
+#include "PendingToken.h"
 #include "AuthorizeToken.h"
 #include <CesiumNativeTests/SimpleTaskProcessor.h>
 
@@ -36,6 +37,17 @@ struct FakeIon {
 };
 
 int main() {
+  FakeIon ion;
+  auto selection = std::make_shared<PendingToken>(ion.async);
+  auto canceled = selection->future;
+  selection.reset();
+  if (!canceled.isReady() || canceled.wait())
+    return 7;
+  PendingToken submitted(ion.async);
+  submitted.resolve(Token{});
+  submitted.resolve({});
+  if (!submitted.future.isReady() || !submitted.future.wait())
+    return 8;
   for (int test = 0; test < 4; ++test) {
     FakeIon service;
     service.fresh.id = "token";

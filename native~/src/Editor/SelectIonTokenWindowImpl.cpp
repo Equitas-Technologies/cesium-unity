@@ -65,7 +65,7 @@ SelectIonTokenWindowImpl::SelectNewToken(
   CesiumForUnity::SelectIonTokenWindow::ShowWindow(server);
   SelectIonTokenWindowImpl& window = currentWindow();
 
-  return *window._future;
+  return window._selection->future;
 }
 
 /*static*/ CesiumAsync::Future<std::optional<CesiumIonClient::Token>>
@@ -76,7 +76,9 @@ SelectIonTokenWindowImpl::SelectTokenIfNecessary(
 
   return session.NativeImplementation()
       .getProjectDefaultTokenDetails(session)
-      .thenInMainThread([server, session](const CesiumIonClient::Token& token) {
+      .thenInMainThread([server, session, generation = session.NativeImplementation().generation()](const CesiumIonClient::Token& token) {
+        if (session == nullptr || generation != session.NativeImplementation().generation())
+          return getAsyncSystem().createResolvedFuture(PendingToken::Result{});
         if (token.token.empty() &&
             session.NativeImplementation().IsAuthenticationRequired(session)) {
           return SelectNewToken(server).thenImmediately(
@@ -135,15 +137,9 @@ SelectIonTokenWindowImpl::SelectAndAuthorizeToken(
 
 SelectIonTokenWindowImpl::SelectIonTokenWindowImpl(
     const DotNet::CesiumForUnity::SelectIonTokenWindow& window)
-    : _promise(getAsyncSystem()
-                   .createPromise<std::optional<CesiumIonClient::Token>>()),
-      _future(this->_promise->getFuture().share()) {}
+    : _selection(std::make_shared<PendingToken>(getAsyncSystem())) {}
 
-SelectIonTokenWindowImpl::~SelectIonTokenWindowImpl() {
-  if (_promise) {
-    this->_promise->resolve(std::nullopt);
-  }
-}
+SelectIonTokenWindowImpl::~SelectIonTokenWindowImpl() = default;
 
 void SelectIonTokenWindowImpl::RefreshTokens(
     const DotNet::CesiumForUnity::SelectIonTokenWindow& window) {
@@ -264,107 +260,85 @@ void updateDefaultToken(
         "An error occurred while selecting a token: " + response.errorMessage));
   }
 }
+template <typename Start>
+void selectToken(
+    const CesiumForUnity::SelectIonTokenWindow& window,
+    std::shared_ptr<PendingToken> selection,
+    Start start) {
+  if (selection->submitted)
+    return;
+  selection->submitted = true;
+  const auto session = getSession(window);
+  const auto server = getServer(window);
+  const auto generation = session.NativeImplementation().generation();
+  std::weak_ptr<PendingToken> pending = selection;
+  auto fail = [window, pending, session, generation](std::exception&& error) {
+    if (auto token = pending.lock()) {
+      token->resolve({});
+      if (window != nullptr) {
+        if (session != nullptr && session.NativeImplementation().generation() == generation)
+          UnityEngine::Debug::LogError(System::String(std::string("Token selection failed. Please retry. ") + error.what()));
+        window.Close();
+      }
+    }
+  };
+  try {
+    start(session).thenInMainThread(
+        [window, server, session, generation, pending](
+            CesiumIonClient::Response<CesiumIonClient::Token>&& response) {
+          auto token = pending.lock();
+          if (!token)
+            return;
+          if (window == nullptr || server == nullptr || getServer(window) != server ||
+              session == nullptr || generation != session.NativeImplementation().generation()) {
+            token->resolve({});
+          } else {
+            updateDefaultToken(server, response);
+            token->resolve(std::move(response.value));
+          }
+          if (window != nullptr)
+            window.Close();
+        }).catchInMainThread(fail);
+  } catch (const std::exception& error) {
+    fail(std::runtime_error(error.what()));
+  }
+}
 } // namespace
 
 void SelectIonTokenWindowImpl::CreateToken(
     const DotNet::CesiumForUnity::SelectIonTokenWindow& window) {
-  if (!this->_promise) {
-    return;
-  }
-
-  CesiumAsync::Promise<std::optional<CesiumIonClient::Token>> promise =
-      std::move(*this->_promise);
-  this->_promise.reset();
-
-  const std::string& name = window.createdTokenName().ToStlString();
-
-  auto getToken = [this, name, session = getSession(window)]() {
-    if (name.empty()) {
-      return getAsyncSystem().createResolvedFuture(
-          CesiumIonClient::Response<CesiumIonClient::Token>());
-    }
-
-    // Create a new token, initially only with access to asset ID 1
-    // (Cesium World Terrain).
-    return session.NativeImplementation().getConnection()->createToken(
-        name,
-        {"assets:read"},
-        std::vector<int64_t>{1},
-        std::nullopt);
-  };
-
-  getToken().thenInMainThread(
-      [window, promise = std::move(promise), server = getServer(window)](
-          CesiumIonClient::Response<CesiumIonClient::Token>&& response) {
-        updateDefaultToken(server, response);
-        promise.resolve(std::move(response.value));
-        window.Close();
-      });
+  selectToken(window, _selection, [&](const auto& session) {
+    auto name = window.createdTokenName().ToStlString();
+    const auto& connection = session.NativeImplementation().getConnection();
+    if (!connection || name.empty())
+      throw std::runtime_error("Creating a token requires a connection and a name.");
+    return connection->createToken(name, {"assets:read"}, std::vector<int64_t>{1}, std::nullopt);
+  });
 }
 
 void SelectIonTokenWindowImpl::UseExistingToken(
     const DotNet::CesiumForUnity::SelectIonTokenWindow& window) {
-  if (!this->_promise) {
-    return;
-  }
-
-  CesiumAsync::Promise<std::optional<CesiumIonClient::Token>> promise =
-      std::move(*this->_promise);
-  this->_promise.reset();
-
-  int tokenIndex = window.selectedExistingTokenIndex();
-  const CesiumIonClient::Token& token = *this->_tokens[tokenIndex];
-  auto getToken = [this, token]() {
+  selectToken(window, _selection, [&](const auto&) {
+    const auto& token = _tokens.at(window.selectedExistingTokenIndex());
     return getAsyncSystem().createResolvedFuture(
         CesiumIonClient::Response<CesiumIonClient::Token>(
-            CesiumIonClient::Token(token),
-            200,
-            "",
-            ""));
-  };
-
-  getToken().thenInMainThread(
-      [window, promise = std::move(promise), server = getServer(window)](
-          CesiumIonClient::Response<CesiumIonClient::Token>&& response) {
-        updateDefaultToken(server, response);
-        promise.resolve(std::move(response.value));
-        window.Close();
-      });
+            CesiumIonClient::Token(*token), 200, "", ""));
+  });
 }
 
 void SelectIonTokenWindowImpl::SpecifyToken(
     const DotNet::CesiumForUnity::SelectIonTokenWindow& window) {
-  if (!this->_promise) {
-    return;
-  }
-
-  CesiumAsync::Promise<std::optional<CesiumIonClient::Token>> promise =
-      std::move(*this->_promise);
-  this->_promise.reset();
-  const std::string& token = window.specifiedToken().ToStlString();
-
-  auto getToken = [this, token, session = getSession(window)]() {
-    // Check if this is a known token, and use it if so.
+  selectToken(window, _selection, [&](const auto& session) {
+    auto token = window.specifiedToken().ToStlString();
     return session.NativeImplementation().findToken(token).thenInMainThread(
-        [this,
-         token](CesiumIonClient::Response<CesiumIonClient::Token>&& response) {
-          if (response.value) {
+        [token](CesiumIonClient::Response<CesiumIonClient::Token>&& response) {
+          if (response.value)
             return std::move(response);
-          } else {
-            CesiumIonClient::Token t;
-            t.token = token;
-            return CesiumIonClient::Response(std::move(t), 200, "", "");
-          }
+          CesiumIonClient::Token t;
+          t.token = token;
+          return CesiumIonClient::Response(std::move(t), 200, "", "");
         });
-  };
-
-  getToken().thenInMainThread(
-      [window, promise = std::move(promise), server = getServer(window)](
-          CesiumIonClient::Response<CesiumIonClient::Token>&& response) {
-        updateDefaultToken(server, response);
-        promise.resolve(std::move(response.value));
-        window.Close();
-      });
+  });
 }
 
 } // namespace CesiumForUnityNative

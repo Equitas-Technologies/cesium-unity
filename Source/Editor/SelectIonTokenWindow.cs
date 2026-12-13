@@ -20,6 +20,8 @@ namespace CesiumForUnity
 
         public static void ShowWindow(CesiumIonServer server)
         {
+            if (currentWindow != null && currentWindow.server != server)
+                currentWindow.Close();
             if (currentWindow == null)
             {
                 currentWindow = GetWindow<SelectIonTokenWindow>("Select Cesium ion Token");
@@ -52,6 +54,13 @@ namespace CesiumForUnity
             // such as the `server` property. So instead of doing our initialization here,
             // set a flag so we know to do it in OnGUI.
             this._shouldInitialize = true;
+        }
+
+        private void OnDestroy()
+        {
+            if (currentWindow == this)
+                currentWindow = null;
+            DisposeImplementation();
         }
 
         private void OnDisable()
