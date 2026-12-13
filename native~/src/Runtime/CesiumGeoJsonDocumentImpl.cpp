@@ -1,6 +1,7 @@
 #include "CesiumGeoJsonDocumentImpl.h"
 
 #include "CesiumGeoJsonObjectImpl.h"
+#include "GeoJsonCompletion.h"
 #include "UnityTilesetExternals.h"
 
 #include <CesiumAsync/AsyncSystem.h>
@@ -81,8 +82,9 @@ void CesiumGeoJsonDocumentImpl::LoadFromUrl(
   const AsyncSystem& asyncSystem = getAsyncSystem();
   std::shared_ptr<IAssetAccessor> pAssetAccessor = getAssetAccessor();
 
-  GeoJsonDocument::fromUrl(asyncSystem, pAssetAccessor, urlStr)
-      .thenInMainThread([callback](Result<GeoJsonDocument>&& result) {
+  completeGeoJson(
+      GeoJsonDocument::fromUrl(asyncSystem, pAssetAccessor, urlStr),
+      [callback](Result<GeoJsonDocument>&& result) {
         if (!result.value.has_value()) {
           callback.Invoke(CesiumForUnity::CesiumGeoJsonDocument(nullptr));
           return;
@@ -108,13 +110,14 @@ void CesiumGeoJsonDocumentImpl::LoadFromCesiumIon(
   const AsyncSystem& asyncSystem = getAsyncSystem();
   std::shared_ptr<IAssetAccessor> pAssetAccessor = getAssetAccessor();
 
-  GeoJsonDocument::fromCesiumIonAsset(
-      asyncSystem,
-      pAssetAccessor,
-      ionAssetId,
-      accessToken,
-      apiUrl)
-      .thenInMainThread([callback](Result<GeoJsonDocument>&& result) {
+  completeGeoJson(
+      GeoJsonDocument::fromCesiumIonAsset(
+          asyncSystem,
+          pAssetAccessor,
+          ionAssetId,
+          accessToken,
+          apiUrl),
+      [callback](Result<GeoJsonDocument>&& result) {
         if (!result.value.has_value()) {
           callback.Invoke(CesiumForUnity::CesiumGeoJsonDocument(nullptr));
           return;
