@@ -23,6 +23,14 @@ option(CESIUM_TRACING_ENABLED "Whether to enable the Cesium performance tracing 
 option(EDITOR "Whether to build with Editor support." ON)
 set(REINTEROP_GENERATED_DIRECTORY "generated-Editor" CACHE STRING "The subdirectory of each native library in which the Reinterop-generated code is found.")
 
+get_filename_component(REINTEROP_GENERATED_DIRECTORY "${REINTEROP_GENERATED_DIRECTORY}" ABSOLUTE)
+if(NOT EXISTS "${REINTEROP_GENERATED_DIRECTORY}/src/initializeReinterop.cpp" OR
+   NOT EXISTS "${REINTEROP_GENERATED_DIRECTORY}/include/DotNet/CesiumForUnity/Cesium3DTileset.h")
+  message(FATAL_ERROR "Missing generated Reinterop bindings in ${REINTEROP_GENERATED_DIRECTORY}. "
+    "Build Reinterop.dll and compile the Unity scripts for this target first, "
+    "or set REINTEROP_GENERATED_DIRECTORY to their generated directory.")
+endif()
+
 if (CESIUM_TRACING_ENABLED)
     add_compile_definitions(CESIUM_TRACING_ENABLED=1)
 endif()
@@ -46,10 +54,15 @@ if(NOT ${CMAKE_SYSTEM_NAME} MATCHES "WindowsStore")
   set(USE_STATIC_RUNTIME ON)
 endif()
 
-set(BUILD_SHARED_LIB OFF)
-set(SUPPORT_CONSOLE_APP OFF)
 set(CMAKE_POLICY_VERSION_MINIMUM "3.5")
-add_subdirectory(extern/tidy-html5 EXCLUDE_FROM_ALL)
+function(add_tidy)
+  set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+  set(BUILD_SHARED_LIB OFF)
+  set(SUPPORT_CONSOLE_APP OFF)
+  set(ENABLE_CONFIG_FILES OFF)
+  add_subdirectory(extern/tidy-html5 EXCLUDE_FROM_ALL)
+endfunction()
+add_tidy()
 
 if (${CMAKE_SYSTEM_NAME} STREQUAL "Emscripten")
   # Make sure we use the same compiler options as cesium-native. Yes, this is like
