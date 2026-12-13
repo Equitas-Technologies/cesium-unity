@@ -9,6 +9,7 @@
 #include "UnityPrepareGaussianSplatResource.h"
 #include "UnityTransforms.h"
 #include "UploadProfile.h"
+#include "WorkerCleanup.h"
 
 #include <Cesium3DTiles/TileRefine.h>
 #include <Cesium3DTilesSelection/Tile.h>
@@ -1502,14 +1503,8 @@ UnityPrepareRendererResources::prepareInLoadThread(
                 std::move(std::get<0>(result)),
                 std::move(std::get<1>(result)),
                 {}};
-            // Free the MeshDataArray if something goes wrong.
-            ScopeGuard sg([&meshDataResult, &asyncSystem]() {
-              asyncSystem.runInMainThread(
-                  [assets = std::move(meshDataResult.splatDataArray)]() {
-                    destroyGsplatAssets(assets);
-                  });
-              meshDataResult.meshDataArray.Dispose();
-            });
+            auto sg = guardWorkerData(
+                asyncSystem, meshDataResult, destroyGsplatAssets);
 
             populateMeshData(
                 meshDataResult.primitiveInfos,
