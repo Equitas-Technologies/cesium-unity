@@ -117,6 +117,40 @@ public class TestIonSession
     }
 
     [UnityTest]
+    public IEnumerator DisconnectIgnoresDelayedConnectionAndAuthenticationMode()
+    {
+        using var listener = Listen(out string url);
+        var server = ScriptableObject.CreateInstance<CesiumIonServer>();
+        server.apiUrl = server.serverUrl = url;
+        using var session = new CesiumIonSession(server);
+        try
+        {
+            foreach (int status in new[] { 200, 503 })
+            {
+                session.Connect();
+                var app = listener.GetContextAsync();
+                yield return Pump(session, () => app.IsCompleted);
+                Assert.IsTrue(session.IsConnecting());
+                session.Disconnect();
+                Assert.IsFalse(session.IsBusy());
+                Reply(app.Result, "{\"applicationMode\":\"single-user\"}", status);
+                for (int i = 0; i < 20; ++i)
+                {
+                    session.Tick();
+                    yield return null;
+                }
+                Assert.IsFalse(session.IsBusy());
+                Assert.IsFalse(session.IsConnected());
+                Assert.IsTrue(session.IsAuthenticationRequired());
+            }
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(server);
+        }
+    }
+
+    [UnityTest]
     public IEnumerator DelayedAssetsCannotReplaceNewLogin()
     {
         using var listener = Listen(out string url);
