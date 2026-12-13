@@ -97,6 +97,7 @@ public:
 
   void invalidateProjectDefaultTokenDetails();
 
+  uint64_t generation() const noexcept { return this->_generation; }
   const std::optional<CesiumIonClient::Connection>& getConnection() const;
   const CesiumIonClient::Profile&
   getProfile(const DotNet::CesiumForUnity::CesiumIonSession& session);
@@ -143,6 +144,7 @@ private:
   std::optional<CesiumAsync::SharedFuture<CesiumIonClient::Token>>
       _projectDefaultTokenDetailsFuture;
 
+  uint64_t _generation = 0;
   bool _isConnecting;
   bool _isResuming;
   bool _isLoadingProfile;

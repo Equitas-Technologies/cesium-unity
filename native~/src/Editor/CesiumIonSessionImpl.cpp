@@ -166,6 +166,7 @@ void CesiumIonSessionImpl::Connect(
   std::string ionServerUrl = server.serverUrl().ToStlString();
   std::string ionApiUrl = server.apiUrl().ToStlString();
 
+  const uint64_t generation = this->_generation;
   CesiumUtility::IntrusivePointer<CesiumIonSessionImpl> pThis = this;
 
   CesiumAsync::Future<std::optional<std::string>> futureApiUrl =
@@ -178,7 +179,7 @@ void CesiumIonSessionImpl::Connect(
                 ionServerUrl);
 
   std::move(futureApiUrl)
-      .thenInMainThread([ionServerUrl,
+      .thenInMainThread([generation, ionServerUrl,
                          server,
                          session,
                          pThis,
@@ -186,7 +187,7 @@ void CesiumIonSessionImpl::Connect(
                             std::optional<std::string>&& ionApiUrl) {
         CesiumAsync::Promise<bool> promise = asyncSystem.createPromise<bool>();
 
-        if (session == nullptr) {
+        if (generation != pThis->_generation || session == nullptr) {
           promise.reject(
               std::runtime_error("CesiumIonSession unexpectedly nullptr"));
           return promise.getFuture();
@@ -215,9 +216,10 @@ void CesiumIonSessionImpl::Connect(
         // Make request to /appData to learn the server's authentication mode
         return pThis->ensureAppDataLoaded(session);
       })
-      .thenInMainThread([ionServerUrl, server, session, pThis](
+      .thenInMainThread([generation, ionServerUrl, server, session, pThis](
                             bool loadedAppData) {
-        if (!loadedAppData || !pThis->_appData.has_value()) {
+        if (generation != pThis->_generation || !loadedAppData ||
+            !pThis->_appData.has_value()) {
           CesiumAsync::Promise<CesiumIonClient::Connection> promise =
               pThis->_asyncSystem.createPromise<CesiumIonClient::Connection>();
 
@@ -240,7 +242,9 @@ void CesiumIonSessionImpl::Connect(
                       "tokens:read",
                       "tokens:write",
                       "geocode"},
-                     [pThis](const std::string& url) {
+                     [pThis, generation](const std::string& url) {
+                       if (generation != pThis->_generation)
+                         return;
                        pThis->_authorizeUrl = url;
                        pThis->_redirectUrl = CesiumUtility::Uri::getQueryValue(
                            url,
@@ -273,7 +277,9 @@ void CesiumIonSessionImpl::Connect(
                     pThis->_appData.value(),
                     server.apiUrl().ToStlString()));
       })
-      .thenInMainThread([pThis, session](Connection&& connection) {
+      .thenInMainThread([pThis, generation, session](Connection&& connection) {
+        if (generation != pThis->_generation || session == nullptr)
+          return;
         pThis->_isConnecting = false;
         pThis->_connection = std::move(connection);
 
@@ -286,7 +292,9 @@ void CesiumIonSessionImpl::Connect(
         pThis->_quickAddItems = nullptr;
         session.BroadcastConnectionUpdate();
       })
-      .catchInMainThread([pThis, session](std::exception&& e) {
+      .catchInMainThread([pThis, generation, session](std::exception&& e) {
+        if (generation != pThis->_generation || session == nullptr)
+          return;
         DotNet::UnityEngine::Debug::Log(System::String(e.what()));
         pThis->_isConnecting = false;
         pThis->_connection = std::nullopt;
@@ -322,11 +330,12 @@ void CesiumIonSessionImpl::Resume(
 
   this->_isResuming = true;
 
+  const uint64_t generation = this->_generation;
   CesiumUtility::IntrusivePointer<CesiumIonSessionImpl> pThis = this;
 
   // Verify that the connection actually works.
   this->ensureAppDataLoaded(session)
-      .thenInMainThread([pThis,
+      .thenInMainThread([pThis, generation,
                          session,
                          userAccessToken,
                          refreshToken,
@@ -334,7 +343,8 @@ void CesiumIonSessionImpl::Resume(
                          asyncSystem = this->_asyncSystem](bool loadedAppData) {
         CesiumAsync::Promise<void> promise = asyncSystem.createPromise<void>();
 
-        if (session == nullptr || !loadedAppData ||
+        if (generation != pThis->_generation || session == nullptr ||
+            !loadedAppData ||
             !pThis->_appData.has_value()) {
           promise.reject(std::runtime_error(
               "Failed to obtain _appData, can't resume connection"));
@@ -376,10 +386,10 @@ void CesiumIonSessionImpl::Resume(
                 server.apiUrl().ToStlString());
 
         return pConnection->me().thenInMainThread(
-            [pThis, session, pConnection](
+            [pThis, generation, session, pConnection](
                 CesiumIonClient::Response<CesiumIonClient::Profile>&&
                     response) {
-              if (session == nullptr)
+              if (generation != pThis->_generation || session == nullptr)
                 return;
 
               logResponseErrors(response);
@@ -390,11 +400,12 @@ void CesiumIonSessionImpl::Resume(
               pThis->_quickAddItems = nullptr;
               session.BroadcastConnectionUpdate();
 
-              pThis->startQueuedLoads(session);
+              if (generation == pThis->_generation)
+                pThis->startQueuedLoads(session);
             });
       })
-      .catchInMainThread([pThis, session](std::exception&& e) {
-        if (session == nullptr)
+      .catchInMainThread([pThis, generation, session](std::exception&& e) {
+        if (generation != pThis->_generation || session == nullptr)
           return;
 
         UnityEngine::Debug::LogError(System::String(fmt::format(
@@ -407,6 +418,13 @@ void CesiumIonSessionImpl::Resume(
 
 void CesiumIonSessionImpl::Disconnect(
     const DotNet::CesiumForUnity::CesiumIonSession& session) {
+  ++this->_generation;
+  this->_isConnecting = this->_isResuming = false;
+  this->_isLoadingProfile = this->_isLoadingAssets = false;
+  this->_isLoadingTokens = this->_isLoadingDefaults = false;
+  this->_authorizeUrl.clear();
+  this->_redirectUrl.clear();
+  this->invalidateProjectDefaultTokenDetails();
   this->_connection.reset();
   this->_profile.reset();
   this->_assets.reset();
@@ -502,13 +520,14 @@ void CesiumIonSessionImpl::refreshProfile(
   this->_isLoadingProfile = true;
   this->_loadProfileQueued = false;
 
+  const uint64_t generation = this->_generation;
   CesiumUtility::IntrusivePointer<CesiumIonSessionImpl> pThis = this;
 
   this->_connection->me()
       .thenInMainThread(
-          [pThis, session](
+          [pThis, generation, session](
               CesiumIonClient::Response<CesiumIonClient::Profile>&& profile) {
-            if (session == nullptr)
+            if (generation != pThis->_generation || session == nullptr)
               return;
 
             logResponseErrors(profile);
@@ -518,11 +537,11 @@ void CesiumIonSessionImpl::refreshProfile(
 
             pThis->_profile = std::move(profile.value);
             session.BroadcastProfileUpdate();
-            if (pThis->_loadProfileQueued)
+            if (generation == pThis->_generation && pThis->_loadProfileQueued)
               pThis->refreshProfile(session);
           })
-      .catchInMainThread([pThis, session](std::exception&& e) {
-        if (session == nullptr)
+      .catchInMainThread([pThis, generation, session](std::exception&& e) {
+        if (generation != pThis->_generation || session == nullptr)
           return;
 
         UnityEngine::Debug::LogError(System::String(fmt::format(
@@ -532,7 +551,7 @@ void CesiumIonSessionImpl::refreshProfile(
         pThis->_isLoadingProfile = false;
         pThis->_profile.emplace();
         session.BroadcastProfileUpdate();
-        if (pThis->_loadProfileQueued)
+        if (generation == pThis->_generation && pThis->_loadProfileQueued)
           pThis->refreshProfile(session);
       });
 }
@@ -552,13 +571,14 @@ void CesiumIonSessionImpl::refreshAssets(
   this->_isLoadingAssets = true;
   this->_loadAssetsQueued = false;
 
+  const uint64_t generation = this->_generation;
   CesiumUtility::IntrusivePointer<CesiumIonSessionImpl> pThis = this;
 
   this->_connection->assets()
       .thenInMainThread(
-          [pThis, session](
+          [pThis, generation, session](
               CesiumIonClient::Response<CesiumIonClient::Assets>&& assets) {
-            if (session == nullptr)
+            if (generation != pThis->_generation || session == nullptr)
               return;
 
             logResponseErrors(assets);
@@ -568,11 +588,11 @@ void CesiumIonSessionImpl::refreshAssets(
 
             pThis->_assets = std::move(assets.value);
             session.BroadcastAssetsUpdate();
-            if (pThis->_loadAssetsQueued)
+            if (generation == pThis->_generation && pThis->_loadAssetsQueued)
               pThis->refreshAssets(session);
           })
-      .catchInMainThread([pThis, session](std::exception&& e) {
-        if (session == nullptr)
+      .catchInMainThread([pThis, generation, session](std::exception&& e) {
+        if (generation != pThis->_generation || session == nullptr)
           return;
 
         UnityEngine::Debug::LogError(System::String(fmt::format(
@@ -582,7 +602,7 @@ void CesiumIonSessionImpl::refreshAssets(
         pThis->_isLoadingAssets = false;
         pThis->_assets.emplace();
         session.BroadcastAssetsUpdate();
-        if (pThis->_loadAssetsQueued)
+        if (generation == pThis->_generation && pThis->_loadAssetsQueued)
           pThis->refreshAssets(session);
       });
 }
@@ -607,13 +627,14 @@ void CesiumIonSessionImpl::refreshTokens(
   this->_isLoadingTokens = true;
   this->_loadTokensQueued = false;
 
+  const uint64_t generation = this->_generation;
   CesiumUtility::IntrusivePointer<CesiumIonSessionImpl> pThis = this;
 
   this->_connection->tokens()
       .thenInMainThread(
-          [pThis, session](
+          [pThis, generation, session](
               CesiumIonClient::Response<CesiumIonClient::TokenList>&& tokens) {
-            if (session == nullptr)
+            if (generation != pThis->_generation || session == nullptr)
               return;
 
             logResponseErrors(tokens);
@@ -626,11 +647,11 @@ void CesiumIonSessionImpl::refreshTokens(
                     ? std::make_optional(std::move(tokens.value->items))
                     : std::nullopt;
             session.BroadcastTokensUpdate();
-            if (pThis->_loadTokensQueued)
+            if (generation == pThis->_generation && pThis->_loadTokensQueued)
               pThis->refreshTokens(session);
           })
-      .catchInMainThread([pThis, session](std::exception&& e) {
-        if (session == nullptr)
+      .catchInMainThread([pThis, generation, session](std::exception&& e) {
+        if (generation != pThis->_generation || session == nullptr)
           return;
 
         UnityEngine::Debug::LogError(System::String(fmt::format(
@@ -640,7 +661,7 @@ void CesiumIonSessionImpl::refreshTokens(
         pThis->_isLoadingTokens = false;
         pThis->_tokens.emplace();
         session.BroadcastTokensUpdate();
-        if (pThis->_loadTokensQueued)
+        if (generation == pThis->_generation && pThis->_loadTokensQueued)
           pThis->refreshTokens(session);
       });
 }
@@ -655,13 +676,14 @@ void CesiumIonSessionImpl::refreshDefaults(
   this->_isLoadingDefaults = true;
   this->_loadDefaultsQueued = false;
 
+  const uint64_t generation = this->_generation;
   CesiumUtility::IntrusivePointer<CesiumIonSessionImpl> pThis = this;
 
   this->_connection->defaults()
       .thenInMainThread(
-          [pThis, session](
+          [pThis, generation, session](
               CesiumIonClient::Response<CesiumIonClient::Defaults>&& defaults) {
-            if (session == nullptr)
+            if (generation != pThis->_generation || session == nullptr)
               return;
 
             logResponseErrors(defaults);
@@ -672,11 +694,11 @@ void CesiumIonSessionImpl::refreshDefaults(
             pThis->_defaults = std::move(defaults.value);
             pThis->_quickAddItems = nullptr;
             session.BroadcastDefaultsUpdate();
-            if (pThis->_loadDefaultsQueued)
+            if (generation == pThis->_generation && pThis->_loadDefaultsQueued)
               pThis->refreshDefaults(session);
           })
-      .catchInMainThread([pThis, session](std::exception&& e) {
-        if (session == nullptr)
+      .catchInMainThread([pThis, generation, session](std::exception&& e) {
+        if (generation != pThis->_generation || session == nullptr)
           return;
 
         UnityEngine::Debug::LogError(System::String(fmt::format(
@@ -687,7 +709,7 @@ void CesiumIonSessionImpl::refreshDefaults(
         pThis->_defaults.emplace();
         pThis->_quickAddItems = nullptr;
         session.BroadcastDefaultsUpdate();
-        if (pThis->_loadDefaultsQueued)
+        if (generation == pThis->_generation && pThis->_loadDefaultsQueued)
           pThis->refreshDefaults(session);
       });
 }
@@ -880,6 +902,7 @@ CesiumAsync::Future<bool> CesiumIonSessionImpl::ensureAppDataLoaded(
     const DotNet::CesiumForUnity::CesiumIonSession& session) {
   CesiumForUnity::CesiumIonServer server = session.server();
 
+  const uint64_t generation = this->_generation;
   CesiumUtility::IntrusivePointer<CesiumIonSessionImpl> pThis = this;
 
   return CesiumIonClient::Connection::appData(
@@ -887,12 +910,14 @@ CesiumAsync::Future<bool> CesiumIonSessionImpl::ensureAppDataLoaded(
              this->_pAssetAccessor,
              server.apiUrl().ToStlString())
       .thenInMainThread(
-          [pThis, session, asyncSystem = this->_asyncSystem](
+          [pThis, generation, session, asyncSystem = this->_asyncSystem](
               CesiumIonClient::Response<CesiumIonClient::ApplicationData>&&
                   appData) {
             CesiumAsync::Promise<bool> promise =
                 asyncSystem.createPromise<bool>();
 
+            if (generation != pThis->_generation)
+              return asyncSystem.createResolvedFuture(false);
             if (session == nullptr) {
               UnityEngine::Debug::LogError(
                   System::String("CesiumIonSession unexpectedly nullptr"));
@@ -912,8 +937,10 @@ CesiumAsync::Future<bool> CesiumIonSessionImpl::ensureAppDataLoaded(
 
             return promise.getFuture();
           })
-      .catchInMainThread([pThis, session, asyncSystem = this->_asyncSystem](
+      .catchInMainThread([pThis, generation, session, asyncSystem = this->_asyncSystem](
                              std::exception&& e) {
+        if (generation != pThis->_generation)
+          return asyncSystem.createResolvedFuture(false);
         UnityEngine::Debug::LogError(System::String(fmt::format(
             "Exception while loading Cesium ion app data: {}",
             e.what())));
