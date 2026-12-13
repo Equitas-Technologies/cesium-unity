@@ -127,7 +127,7 @@ UnityEngine::Texture TextureLoader::loadTexture(
     const CesiumGltf::Texture& texture,
     bool sRGB) {
   const Image* pImage = Model::getSafe(&model.images, texture.source);
-  if (!pImage) {
+  if (!pImage || !pImage->pAsset) {
     return UnityEngine::Texture(nullptr);
   }
 

@@ -312,12 +312,12 @@ void generateMipMaps(
       Image* pImage = Model::getSafe(&pModel->images, pTexture->source);
       const Sampler* pSampler =
           Model::getSafe(&pModel->samplers, pTexture->sampler);
-      if (pImage && pSampler) {
+      if (pImage && pImage->pAsset && pSampler) {
         // We currently do not support shared resources, so if this image is
         // associated with a depot, unshare it. This is necessary to avoid a
         // race condition where multiple threads attempt to generate mipmaps for
         // the same shared image simultaneously.
-        if (pImage->pAsset && pImage->pAsset->getDepot()) {
+        if (pImage->pAsset->getDepot()) {
           // Copy the asset.
           pImage->pAsset.emplace(*pImage->pAsset);
         }
