@@ -579,8 +579,10 @@ void loadPrimitive(
   if (normalAccessorIt != primitive.attributes.end()) {
     normalView =
         AccessorView<UnityEngine::Vector3>(gltf, normalAccessorIt->second);
-    hasNormals = normalView.status() == AccessorViewStatus::Valid;
-  } else if (
+    hasNormals = normalView.status() == AccessorViewStatus::Valid &&
+                 normalView.size() >= positionView.size();
+  }
+  if (!hasNormals &&
       !primitiveInfo.isUnlit &&
       primitive.mode == MeshPrimitive::Mode::TRIANGLES) {
     computeFlatNormals = hasNormals = true;
@@ -685,8 +687,8 @@ void loadPrimitive(
     AccessorView<UnityEngine::Vector2> texCoordView(
         gltf,
         texCoordAccessorIt->second);
-    if (texCoordView.status() != AccessorViewStatus::Valid &&
-        texCoordView.size() >= positionView.size()) {
+    if (texCoordView.status() != AccessorViewStatus::Valid ||
+        texCoordView.size() < positionView.size()) {
       // TODO: report invalid accessor?
       continue;
     }
@@ -722,8 +724,8 @@ void loadPrimitive(
     AccessorView<UnityEngine::Vector2> overlayTexCoordView(
         gltf,
         overlayAccessorIt->second);
-    if (overlayTexCoordView.status() != AccessorViewStatus::Valid &&
-        overlayTexCoordView.size() >= positionView.size()) {
+    if (overlayTexCoordView.status() != AccessorViewStatus::Valid ||
+        overlayTexCoordView.size() < positionView.size()) {
       // TODO: report invalid accessor?
       continue;
     }
