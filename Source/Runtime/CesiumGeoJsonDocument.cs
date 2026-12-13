@@ -69,8 +69,27 @@ namespace CesiumForUnity
             {
                 tcs.SetResult(document);
             });
-            return await tcs.Task;
+            return await AwaitLoad(tcs.Task);
         }
+
+        private static async Task<CesiumGeoJsonDocument> AwaitLoad(Task<CesiumGeoJsonDocument> load)
+        {
+#if !UNITY_EDITOR
+            // The Editor ticks the shared async system. A player loading a
+            // standalone document may have no tileset to pump its requests.
+            while (!load.IsCompleted)
+            {
+                await Task.Yield();
+                if (!load.IsCompleted)
+                    DispatchLoadTasks();
+            }
+#endif
+            return await load;
+        }
+
+#if !UNITY_EDITOR
+        private static partial void DispatchLoadTasks();
+#endif
 
         /// <summary>
         /// Loads a GeoJSON document from a URL.
@@ -101,7 +120,7 @@ namespace CesiumForUnity
             {
                 tcs.SetResult(document);
             });
-            return await tcs.Task;
+            return await AwaitLoad(tcs.Task);
         }
 
         /// <summary>

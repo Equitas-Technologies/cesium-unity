@@ -35,6 +35,8 @@ public:
       const DotNet::CesiumForUnity::CesiumGeoJsonDocument& document,
       DotNet::System::String geoJsonString);
 
+  static void DispatchLoadTasks();
+
   static void LoadFromUrl(
       DotNet::System::String url,
       DotNet::System::Action1<DotNet::CesiumForUnity::CesiumGeoJsonDocument>

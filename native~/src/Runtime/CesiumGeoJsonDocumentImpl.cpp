@@ -74,6 +74,10 @@ bool CesiumGeoJsonDocumentImpl::ParseInternal(
   return true;
 }
 
+void CesiumGeoJsonDocumentImpl::DispatchLoadTasks() {
+  getAsyncSystem().dispatchMainThreadTasks();
+}
+
 void CesiumGeoJsonDocumentImpl::LoadFromUrl(
     System::String url,
     System::Action1<CesiumForUnity::CesiumGeoJsonDocument> callback) {

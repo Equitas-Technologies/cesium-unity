@@ -3,6 +3,32 @@ using CesiumForUnity;
 
 public class TestCesiumGeoJsonDocument
 {
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator TransportFailuresCompleteWithoutATileset()
+    {
+        var server = UnityEngine.ScriptableObject.CreateInstance<CesiumIonServer>();
+        // An unavailable local port forces a connection rejection, including
+        // on Web where file URLs cannot be used.
+        server.apiUrl = "http://127.0.0.1:1/";
+        try
+        {
+            var direct = CesiumGeoJsonDocument.LoadFromUrlAsync(server.apiUrl + "data.json");
+            var ion = CesiumGeoJsonDocument.LoadFromCesiumIonAsync(1, "test", server);
+            double deadline = UnityEngine.Time.realtimeSinceStartupAsDouble + 8;
+            while (!direct.IsCompleted || !ion.IsCompleted)
+            {
+                Assert.Less(UnityEngine.Time.realtimeSinceStartupAsDouble, deadline);
+                yield return null;
+            }
+            Assert.IsNull(direct.Result);
+            Assert.IsNull(ion.Result);
+        }
+        finally
+        {
+            UnityEngine.Object.Destroy(server);
+        }
+    }
+
     // Sample GeoJSON strings for testing
     private const string ValidFeatureCollectionJson = @"{
         ""type"": ""FeatureCollection"",
