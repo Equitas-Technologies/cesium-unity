@@ -4,6 +4,8 @@ using UnityEngine;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using System.Diagnostics;
+using System.Linq;
+using System.Security.Cryptography;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.IO;
@@ -16,6 +18,45 @@ using UnityEditor.Android;
 
 namespace CesiumForUnity
 {
+    [FilePath("ProjectSettings/CesiumNativeBuild.asset", FilePathAttribute.Location.ProjectFolder)]
+    internal class NativePlayerSettings : ScriptableSingleton<NativePlayerSettings>
+    {
+        internal enum Optimization { Speed, Size }
+        [SerializeField] private Optimization _optimization;
+
+        [SettingsProvider]
+        private static SettingsProvider CreateProvider()
+        {
+            return new SettingsProvider("Project/Cesium Native Player", SettingsScope.Project)
+            {
+                guiHandler = _ =>
+                {
+                    var selected = (Optimization)EditorGUILayout.EnumPopup("Final player", instance._optimization);
+                    if (selected != instance._optimization)
+                    {
+                        instance._optimization = selected;
+                        instance.Save(true);
+                    }
+                }
+            };
+        }
+
+        internal static string Configuration(bool development, string profile)
+        {
+            if (development)
+                return profile == "Debug" ? "Debug" : "RelWithDebInfo";
+            switch (profile)
+            {
+                case null:
+                case "":
+                    return instance._optimization == Optimization.Size ? "MinSizeRel" : "Release";
+                case "Speed": return "Release";
+                case "Size": return "MinSizeRel";
+                default: throw new BuildFailedException("Set CESIUM_NATIVE_PROFILE to Speed or Size for a final player.");
+            }
+        }
+    }
+
     internal struct PlatformToBuild
     {
         public BuildTargetGroup platformGroup;
@@ -50,6 +91,7 @@ namespace CesiumForUnity
             public string GeneratedDirectoryName = "generated-Unknown";
             public string Configuration = "RelWithDebInfo";
             public string InstallDirectory = "";
+            public string CacheDirectory = "";
             public bool CleanBuild = false;
             public string Toolchain;
             public List<string> ExtraConfigureArgs = new List<string>();
@@ -113,10 +155,15 @@ namespace CesiumForUnity
             if (!File.Exists(libraryPath))
                 File.WriteAllText(libraryPath, "This is not a real shared library, it is a placeholder.", Encoding.UTF8);
 
-            string projectPath = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string importPath = Path.GetRelativePath(projectPath, libraryPath).Replace("\\", "/");
+            string importPath = PluginAssetPath(libraryToBuild, libraryPath);
             importsInProgress.Add(importPath, libraryToBuild);
             AssetDatabase.ImportAsset(importPath, ImportAssetOptions.ForceSynchronousImport);
+        }
+
+        private static string PluginAssetPath(LibraryToBuild library, string path)
+        {
+            string package = Path.GetDirectoryName(library.SourceDirectory);
+            return "Packages/com.cesium.unity/" + Path.GetRelativePath(package, path).Replace('\\', '/');
         }
 
         private static string GetSharedLibraryFilename(string baseName, BuildTarget target)
@@ -245,21 +292,19 @@ namespace CesiumForUnity
                 args.Add("-create");
                 foreach (LibraryToBuild library in libraries)
                 {
-                    args.Add(Path.Combine(library.InstallDirectory, "libCesiumForUnityNative.dylib"));
+                    if (library.Configuration != libraries[0].Configuration)
+                        throw new BuildFailedException("Cannot merge different Cesium native profiles.");
+                    args.Add(Path.Combine(library.CacheDirectory, "libCesiumForUnityNative.dylib"));
                 }
                 args.Add("-output");
                 args.Add(Path.GetFullPath(Path.Combine(libraries[0].InstallDirectory, "..", "libCesiumForUnityNative.dylib")));
-                Process p = Process.Start("lipo", string.Join(' ', args));
+                Process p = Process.Start("lipo", string.Join(" ", args.Select(arg => "\"" + arg + "\"")));
                 p.WaitForExit();
                 if (p.ExitCode != 0)
                 {
                     UnityEngine.Debug.LogError($"Invocation of 'lipo' tool failed. The command-line was:{Environment.NewLine}lipo {string.Join(' ', args)}");
                     LastRunExitCode = p.ExitCode;
-                }
-
-                foreach (LibraryToBuild library in libraries)
-                {
-                    Directory.Delete(library.InstallDirectory, true);
+                    throw new BuildFailedException("Cannot merge Cesium macOS player libraries.");
                 }
             }
 
@@ -346,9 +391,10 @@ namespace CesiumForUnity
             library.SourceDirectory = nativeDirectory;
             library.BuildDirectory = Path.Combine(nativeDirectory, $"build-{platformDirectoryName}");
             library.GeneratedDirectoryName = $"generated-{platformDirectoryName}";
-            library.Configuration = platform.isDevelopment
-                ? "Debug"
-                : "RelWithDebInfo";
+            library.Configuration = IsEditor(platform)
+                ? (platform.isDevelopment ? "Debug" : "RelWithDebInfo")
+                : NativePlayerSettings.Configuration(platform.isDevelopment,
+                    Environment.GetEnvironmentVariable("CESIUM_NATIVE_PROFILE"));
             library.InstallDirectory = GetInstallDirectoryForPlatform(platform, packagePath);
             library.CleanBuild = platform.isCleanBuild;
 
@@ -396,7 +442,9 @@ namespace CesiumForUnity
                 if (cpu != null)
                     library.ExtraConfigureArgs.Add("-DCMAKE_OSX_ARCHITECTURES=" + cpu.ToString().ToLowerInvariant());
 
-                library.ExtraConfigureArgs.Add("-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15");
+                library.ExtraConfigureArgs.Add(cpu == LibraryCpuArchitecture.ARM64
+                    ? "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"
+                    : "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15");
             }
 
             if (platform.platform == BuildTarget.WSAPlayer)
@@ -495,9 +543,7 @@ namespace CesiumForUnity
 
             foreach (string filePath in libraryFiles)
             {
-                // Application.datapath is the <project>/Assets folder. We need to strip off that
-                // part and prepend "Packages" to get the correct asset path.
-                string assetPath = "Packages" + filePath.Substring(Application.dataPath.Length + 2);
+                string assetPath = PluginAssetPath(library, filePath);
 
                 // Get the importer for the asset.
                 PluginImporter importer = AssetImporter.GetAtPath(assetPath) as PluginImporter;
@@ -536,8 +582,91 @@ namespace CesiumForUnity
             AssetDatabase.StopAssetEditing();
         }
 
+        // Reinterop is generated by the player script compilation, after the
+        // placeholder import. Compute the key here, never during preprocessing.
+        internal static string VariantKey(LibraryToBuild library)
+        {
+            string generated = Path.Combine(library.SourceDirectory, library.GeneratedDirectoryName);
+            if (!File.Exists(Path.Combine(generated, "src", "initializeReinterop.cpp")))
+                throw new BuildFailedException($"Missing Reinterop sources in {generated}. Compile Unity player scripts first.");
+
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            void Add(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\0"));
+            void AddFile(string file)
+            {
+                Add(Path.GetRelativePath(library.SourceDirectory, file));
+                using var sha = SHA256.Create();
+                using var stream = File.OpenRead(file);
+                hash.AppendData(sha.ComputeHash(stream));
+            }
+
+            Add(Application.unityVersion);
+            Add(SystemInfo.operatingSystem);
+            Add(RuntimeInformation.ProcessArchitecture.ToString());
+            Add(EditorApplication.applicationContentsPath);
+            Add(library.Platform.ToString());
+            Add(library.Cpu.ToString());
+            Add(library.Configuration);
+            Add(library.Toolchain);
+#if UNITY_ANDROID
+            Add(AndroidExternalToolsSettings.ndkRootPath);
+#endif
+            Add(Environment.GetEnvironmentVariable("CESIUM_NATIVE_TOOLCHAIN_ID"));
+            if (library.Toolchain != null)
+                AddFile(Path.Combine(library.SourceDirectory, library.Toolchain));
+            foreach (string arg in library.ExtraConfigureArgs)
+                Add(arg);
+            foreach (string key in new[] { "CC", "CXX", "CMAKE_GENERATOR", "SDKROOT", "DEVELOPER_DIR",
+                "ANDROID_NDK_ROOT", "CESIUM_NATIVE_BUILD_CONTAINER", "CESIUM_VCPKG_RELEASE_ONLY" })
+                Add(Environment.GetEnvironmentVariable(key));
+            foreach (string path in Directory.EnumerateFiles(generated, "*", SearchOption.AllDirectories)
+                .OrderBy(path => path, StringComparer.Ordinal))
+                AddFile(path);
+            return BitConverter.ToString(hash.GetHashAndReset(), 0, 10).Replace("-", "");
+        }
+
+        internal static void StagePlayer(LibraryToBuild library)
+        {
+            string cache = library.CacheDirectory;
+            string destination = library.InstallDirectory;
+            string filename = GetSharedLibraryFilename("CesiumForUnityNative", library.Platform);
+            if (!File.Exists(Path.Combine(cache, filename)))
+                throw new BuildFailedException($"Missing native player artifact {filename} in {cache}");
+
+            Directory.CreateDirectory(destination);
+            // Static dependencies can disappear between toolchain revisions.
+            // Keep matching importer metadata, removing obsolete archives only.
+            if (filename.EndsWith(".a", StringComparison.Ordinal))
+            {
+                foreach (string old in Directory.GetFiles(destination, "*.a", SearchOption.AllDirectories))
+                {
+                    if (!File.Exists(Path.Combine(cache, Path.GetRelativePath(destination, old))))
+                        File.Delete(old);
+                }
+            }
+            foreach (string file in Directory.EnumerateFiles(cache, "*", SearchOption.AllDirectories))
+            {
+                if (Path.GetFileName(file) != filename && !file.EndsWith(".a", StringComparison.Ordinal))
+                    continue;
+                string target = Path.Combine(destination, Path.GetRelativePath(cache, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                File.Copy(file, target, true);
+            }
+        }
+
         internal static void BuildNativeLibrary(LibraryToBuild library)
         {
+            bool player = library.Platform != BuildTarget.NoTarget;
+            if (player)
+            {
+                library.BuildDirectory += $"-{library.Platform}-{library.Configuration}-{VariantKey(library)}";
+                library.CacheDirectory = Path.Combine(library.BuildDirectory, "artifacts");
+                if (Directory.Exists(library.CacheDirectory))
+                    Directory.Delete(library.CacheDirectory, true);
+            }
+            else
+                library.CacheDirectory = library.InstallDirectory;
+
             var emscriptenDir = "";
             var deleteTemporaryEmscriptenDir = false;
 
@@ -559,7 +688,7 @@ namespace CesiumForUnity
                         if (!Directory.Exists(emscriptenDir))
                         {
                             UnityEngine.Debug.LogError($"Emscripten directory does not exist at: {emscriptenDir}. Cannot build Web version of CesiumForUnityNative.");
-                            return;
+                            throw new BuildFailedException("Missing Unity WebGL build tools.");
                         }
                     }
                 }
@@ -649,7 +778,7 @@ namespace CesiumForUnity
                         $"\"{library.SourceDirectory}\"",
                         "-DEDITOR=false",
                         $"-DCMAKE_BUILD_TYPE={library.Configuration}",
-                        $"-DCMAKE_INSTALL_PREFIX=\"{library.InstallDirectory}\"",
+                        $"-DCMAKE_INSTALL_PREFIX=\"{library.CacheDirectory}\"",
                         $"-DREINTEROP_GENERATED_DIRECTORY={library.GeneratedDirectoryName}",
                     };
 
@@ -658,7 +787,7 @@ namespace CesiumForUnity
                         args.Insert(0, "cmake");
                         args.Add("-DBUILD_SHARED_LIB=OFF");
                         args.Add("-DCESIUM_ENABLE_CLANG_TIDY=OFF");
-                        var generatedInclude = Path.Combine(library.SourceDirectory, "Runtime", library.GeneratedDirectoryName, "include");
+                        var generatedInclude = Path.Combine(library.SourceDirectory, library.GeneratedDirectoryName, "include");
                         args.Add($"-DCMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES=\"{generatedInclude}\"");
                         args.Add("-G Ninja");
                     }
@@ -701,6 +830,9 @@ namespace CesiumForUnity
                         RunCmakeInContainer(containerImage!, library, configureArgsStr, buildArgsStr, log, logFilename);
                     else
                         RunAndLog(startInfo, log, logFilename);
+
+                    if (player && library.Platform != BuildTarget.StandaloneOSX)
+                        StagePlayer(library);
 
                     // Refresh the asset database for platforms that use static linking so the Unity
                     // builder can find the libraries.
@@ -800,6 +932,7 @@ namespace CesiumForUnity
                 {
                     UnityEngine.Debug.LogError($"An error occurred while building CesiumForUnityNative. See {logFilename} for details. The command-line was:{Environment.NewLine}{startInfo.FileName} {startInfo.Arguments}");
                     LastRunExitCode = configure.ExitCode;
+                    throw new BuildFailedException($"Cesium native build failed. See {logFilename}");
                 }
             }
         }

@@ -581,6 +581,8 @@ namespace Build
             // Remove build-related sources files that don't make sense in the published package
             string[] filesToDelete = new[]
             {
+                "EditorTests/TestNativeProfiles.cs",
+                "EditorTests/TestNativeProfiles.cs.meta",
                 "Source/Editor/CompileCesiumForUnityNative.cs",
                 "Source/Editor/CompileCesiumForUnityNative.cs.meta",
                 "Source/Editor/BuildCesiumForUnity.cs",
