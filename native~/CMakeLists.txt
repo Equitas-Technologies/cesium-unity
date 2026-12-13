@@ -156,6 +156,12 @@ if (${CMAKE_SYSTEM_NAME} STREQUAL "Emscripten")
   set(CESIUM_DISABLE_LIBJPEG_TURBO ON)
 endif()
 
+# The pinned dependency tests EZVCPKG_PACKAGES_DIR even for manual vcpkg
+# installs when deciding whether to stage its public static dependencies.
+if(DEFINED CESIUM_USE_EZVCPKG AND NOT CESIUM_USE_EZVCPKG AND DEFINED ENV{VCPKG_ROOT} AND NOT EZVCPKG_PACKAGES_DIR)
+  set(EZVCPKG_PACKAGES_DIR "$ENV{VCPKG_ROOT}/packages")
+  set(EZVCPKG_DIR "${VCPKG_INSTALLED_DIR}/${VCPKG_TRIPLET}")
+endif()
 add_subdirectory(extern/cesium-native)
 
 # Don't build the cesium-native tests by default.
@@ -321,6 +327,15 @@ set(LIB_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR})
 
 # Install the additional static libraries needed at player link time.
 if (CMAKE_SYSTEM_NAME MATCHES "^(iOS|visionOS|Emscripten)$")
+  # The pinned Cesium Native install rules omit MinSizeRel. Only include
+  # production libraries, excluding the tests and third-party subdirectories.
+  get_property(native_dirs DIRECTORY extern/cesium-native PROPERTY SUBDIRECTORIES)
+  foreach(dir IN LISTS native_dirs)
+    get_filename_component(lib "${dir}" NAME)
+    if(lib MATCHES "^Cesium" AND TARGET "${lib}" AND NOT lib STREQUAL "CesiumNativeTests")
+      install(TARGETS "${lib}" CONFIGURATIONS MinSizeRel ARCHIVE DESTINATION lib)
+    endif()
+  endforeach()
   install(TARGETS tidy-static)
   set_target_properties(tidy-static PROPERTIES EXCLUDE_FROM_ALL 0 EXCLUDE_FROM_DEFAULT_BUILD 0)
 endif()
