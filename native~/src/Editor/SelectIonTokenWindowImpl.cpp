@@ -1,5 +1,6 @@
 #include "SelectIonTokenWindowImpl.h"
 
+#include "AuthorizeToken.h"
 #include "CesiumIonSessionImpl.h"
 #include "UnityExternals.h"
 
@@ -89,26 +90,6 @@ SelectIonTokenWindowImpl::SelectTokenIfNecessary(
       });
 }
 
-namespace {
-
-std::vector<int64_t> findUnauthorizedAssets(
-    const std::vector<int64_t>& authorizedAssets,
-    const std::vector<int64_t>& requiredAssets) {
-  std::vector<int64_t> missingAssets;
-
-  for (int64_t assetID : requiredAssets) {
-    auto it =
-        std::find(authorizedAssets.begin(), authorizedAssets.end(), assetID);
-    if (it == authorizedAssets.end()) {
-      missingAssets.emplace_back(assetID);
-    }
-  }
-
-  return missingAssets;
-}
-
-} // namespace
-
 /*static*/ CesiumAsync::Future<std::optional<CesiumIonClient::Token>>
 SelectIonTokenWindowImpl::SelectAndAuthorizeToken(
     const DotNet::CesiumForUnity::CesiumIonServer& server,
@@ -124,79 +105,31 @@ SelectIonTokenWindowImpl::SelectAndAuthorizeToken(
             std::make_optional(CesiumIonClient::Token()));
   }
 
-  return SelectTokenIfNecessary(server).thenInMainThread(
-      [assetIDs,
-       session](const std::optional<CesiumIonClient::Token>& maybeToken) {
-        const std::optional<CesiumIonClient::Connection>& maybeConnection =
-            session.NativeImplementation().getConnection();
-        if (maybeConnection && maybeToken && !maybeToken->id.empty() &&
-            maybeToken->assetIds) {
-          std::vector<int64_t> missingAssets =
-              findUnauthorizedAssets(*maybeToken->assetIds, assetIDs);
-          if (!missingAssets.empty()) {
-            // Refresh the token details. We don't want to update the token
-            // based on stale information.
-            return maybeConnection->token(maybeToken->id)
-                .thenInMainThread([maybeToken, assetIDs, session](
-                                      CesiumIonClient::Response<
-                                          CesiumIonClient::Token>&& response) {
-                  if (response.value) {
-                    std::vector<int64_t> missingAssets =
-                        findUnauthorizedAssets(*maybeToken->assetIds, assetIDs);
-                    if (!missingAssets.empty()) {
-                      std::vector<std::string> idStrings(missingAssets.size());
-                      std::transform(
-                          missingAssets.begin(),
-                          missingAssets.end(),
-                          idStrings.begin(),
-                          [](int64_t id) { return std::to_string(id); });
-
-                      std::string assetIDsString = "";
-                      std::for_each(
-                          idStrings.begin(),
-                          idStrings.end(),
-                          [&assetIDsString](std::string& id) {
-                            assetIDsString += id;
-                          });
-                      UnityEngine::Debug::Log(System::String(
-                          "Authorizing the project's default Cesium ion "
-                          "token "
-                          "to access the following asset IDs: " +
-                          assetIDsString));
-
-                      CesiumIonClient::Token newToken = *maybeToken;
-                      size_t destinationIndex = newToken.assetIds->size();
-                      newToken.assetIds->resize(
-                          newToken.assetIds->size() + missingAssets.size());
-                      std::copy(
-                          missingAssets.begin(),
-                          missingAssets.end(),
-                          newToken.assetIds->begin() + destinationIndex);
-
-                      return session.NativeImplementation()
-                          .getConnection()
-                          ->modifyToken(
-                              newToken.id,
-                              newToken.name,
-                              newToken.assetIds,
-                              newToken.scopes,
-                              newToken.allowedUrls)
-                          .thenImmediately(
-                              [maybeToken](CesiumIonClient::Response<
-                                           CesiumIonClient::NoValue>&&) {
-                                return maybeToken;
-                              });
-                    }
-                  }
-
-                  return getAsyncSystem().createResolvedFuture(
-                      std::optional<CesiumIonClient::Token>(maybeToken));
-                });
-          }
+  using Result = std::optional<CesiumIonClient::Token>;
+  const auto generation = session.NativeImplementation().generation();
+  auto current = [session, generation]() -> const CesiumIonClient::Connection* {
+    if (session == nullptr)
+      return nullptr;
+    auto& impl = session.NativeImplementation();
+    const auto& connection = impl.getConnection();
+    return generation == impl.generation() && connection ? &*connection : nullptr;
+  };
+  return SelectTokenIfNecessary(server)
+      .thenInMainThread([current, session, assetIDs](const Result& selected) {
+        if (!selected || selected->id.empty())
+          return getAsyncSystem().createResolvedFuture(Result(selected));
+        if (current())
+          session.NativeImplementation().invalidateProjectDefaultTokenDetails();
+        return authorizeToken(getAsyncSystem(), current, selected->id, assetIDs);
+      })
+      .catchInMainThread([current, session](std::exception&& error) -> Result {
+        if (current()) {
+          session.NativeImplementation().invalidateProjectDefaultTokenDetails();
+          UnityEngine::Debug::LogError(System::String(
+              std::string("Cannot authorize ion assets. Please retry. ") +
+              error.what()));
         }
-
-        return getAsyncSystem().createResolvedFuture(
-            std::optional<CesiumIonClient::Token>(maybeToken));
+        return {};
       });
 }
 
