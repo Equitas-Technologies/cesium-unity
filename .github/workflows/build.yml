@@ -310,6 +310,16 @@ jobs:
           cd ~/cesium/CesiumForUnityBuildProject/Packages/com.cesium.unity
           dotnet run --project Build~ package --platform Editor --platform macOS --platform iOS
           ls -l ~/cesium/CesiumForUnityBuildProject
+      - name: Check native buffers, asynchronous requests and Web fallback
+        run: |
+          cd ~/cesium/CesiumForUnityBuildProject/Packages/com.cesium.unity
+          native~/tests/run.sh -fsanitize=address,undefined -fno-sanitize-recover=all
+          export CESIUM_VCPKG_RELEASE_ONLY="TRUE"
+          build=native~/build-x64
+          if [ "$(uname -m)" = arm64 ]; then build=native~/build-arm64; fi
+          cmake -S native~ -B "$build" -DCESIUM_UNITY_TESTS=ON
+          cmake --build "$build" --config RelWithDebInfo --target TestGeoJson TestToken TestWeb --parallel 4
+          ctest --test-dir "$build" -C RelWithDebInfo -R 'BufferedWeb|TokenAuthorization|GeoJsonCompletion' --output-on-failure --no-tests=error
       - name: Publish Logs
         if: success() || failure()    # run this step even if previous step failed
         uses: actions/upload-artifact@v4

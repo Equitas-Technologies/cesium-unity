@@ -1,5 +1,6 @@
 #include "UnityPrepareRendererResources.h"
 
+#include "BufferedUpload.h"
 #include "CesiumFeaturesMetadataUtility.h"
 #include "MeshValidation.h"
 #include "TextureLoader.h"
@@ -507,28 +508,6 @@ private:
   BufferedMeshData& _data;
 };
 
-void applyBufferedMeshData(
-    const BufferedMeshData& data,
-    const UnityEngine::MeshData& meshData) {
-  if (!data.subMesh) {
-    return;
-  }
-
-#ifdef CESIUM_PROFILE_UPLOADS
-  UploadProfile profile{"web-copy", data.indices.size() + data.vertices.size()};
-#endif
-  UnityMeshDataWriter writer(meshData);
-  void* pIndices = writer.setIndexBuffer(data.indexCount, data.indexFormat);
-  std::memcpy(pIndices, data.indices.data(), data.indices.size());
-
-  uint8_t* pVertices = writer.setVertexBuffer(
-      data.vertexCount,
-      data.attributes.data(),
-      int32_t(data.attributes.size()));
-  std::memcpy(pVertices, data.vertices.data(), data.vertices.size());
-
-  writer.setSubMesh(*data.subMesh);
-}
 #endif // __EMSCRIPTEN__
 
 template <typename TIndex, class TIndexAccessor>
@@ -1469,7 +1448,9 @@ UnityPrepareRendererResources::prepareInLoadThread(
             int32_t(bufferedMeshes.size()));
     ScopeGuard sg([&meshDataArray]() { meshDataArray.Dispose(); });
     for (size_t i = 0; i < bufferedMeshes.size(); ++i) {
-      applyBufferedMeshData(bufferedMeshes[i], meshDataArray[int32_t(i)]);
+      applyBufferedMeshData(
+          bufferedMeshes[i],
+          UnityMeshDataWriter(meshDataArray[int32_t(i)]));
     }
     bufferedMeshes.clear();
 

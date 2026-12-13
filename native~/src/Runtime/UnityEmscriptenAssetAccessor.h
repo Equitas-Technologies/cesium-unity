@@ -1,6 +1,6 @@
 #pragma once
 
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(CESIUM_TEST_WEB_ACCESSOR)
 
 #include <CesiumAsync/IAssetAccessor.h>
 
