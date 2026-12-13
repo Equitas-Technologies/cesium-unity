@@ -332,6 +332,15 @@ jobs:
         with:
           name: macOS Package
           path: ~/cesium/CesiumForUnityBuildProject/*.tgz
+      - name: Check ion lifecycle and native player profiles
+        run: |
+          project=~/cesium/CesiumForUnityBuildProject
+          /Applications/Unity/Hub/Editor/2022.3.41f1/Unity.app/Contents/MacOS/Unity \
+            -runTests -batchmode -projectPath "$project" -testPlatform EditMode \
+            -testFilter 'TestIonSession;TestNativeProfiles' \
+            -testResults "$project/EditMode.xml" -logFile -
+          grep -q '<test-case .*TestIonSession' "$project/EditMode.xml"
+          grep -q '<test-case .*TestNativeProfiles' "$project/EditMode.xml"
       - name: Run Tests
         env:
           CESIUM_ION_TOKEN_FOR_TESTS: ${{ secrets.CESIUM_ION_TOKEN_FOR_TESTS }}
