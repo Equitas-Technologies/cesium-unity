@@ -28,7 +28,7 @@ public class TestLocalTile
         {'mode':0,'attributes':{'POSITION':0,'COLOR_0':7,'KHR_gaussian_splatting:ROTATION':7,'KHR_gaussian_splatting:SCALE':8},'extensions':{'KHR_gaussian_splatting':{}}},
         {'attributes':{'POSITION':0,'NORMAL':99,'TEXCOORD_0':99,'_CESIUMOVERLAY_0':99,'TEXCOORD_1':6},'material':1}";
 
-    private static void WriteTile(string directory, string primitives, bool textured = false)
+    private static void WriteTile(string directory, string primitives, string texture = null)
     {
         File.WriteAllText(Path.Combine(directory, "tileset.json"), Tileset.Replace('\'', '"'));
         const string model = @"{
@@ -50,8 +50,8 @@ public class TestLocalTile
                        {'pbrMetallicRoughness':{'baseColorTexture':{'index':1,'texCoord':1}}}],
           'meshes':[{'primitives':[PRIMITIVES]}]}";
         string json = model.Replace("PRIMITIVES", primitives).Replace('\'', '"');
-        if (textured)
-            json = json.Replace("data:image/png;base64,AQIDBA==", "texture.png");
+        if (texture != null)
+            json = json.Replace("data:image/png;base64,AQIDBA==", texture);
         json = json.PadRight((json.Length + 3) & ~3);
         using var writer = new BinaryWriter(File.Create(Path.Combine(directory, "tile.glb")));
         writer.Write(0x46546C67);
@@ -94,6 +94,19 @@ public class TestLocalTile
     [UnityTest, Explicit("Requires the shared Metal texture prototype")]
     public IEnumerator ProfileMetalEviction()
     {
+        return ProfileTexture(null);
+    }
+
+    [UnityTest, Explicit("Requires shared Metal textures, ASTC and the Cesium Native test data")]
+    public IEnumerator ProfileKtxEviction()
+    {
+        const string fixture = "Packages/com.cesium.unity/native~/extern/cesium-native/CesiumImage/test/data/ktx2/kota-mipmaps.ktx2";
+        Assert.IsTrue(File.Exists(fixture));
+        return ProfileTexture(fixture);
+    }
+
+    private static IEnumerator ProfileTexture(string fixture)
+    {
         bool previous = CesiumMetalTexture.enabled;
         try
         {
@@ -102,7 +115,7 @@ public class TestLocalTile
                 foreach (bool shared in new[] { false, true })
                 {
                     CesiumMetalTexture.enabled = shared;
-                    yield return Load(false, 1);
+                    yield return Load(false, 1, fixture);
                     double end = Time.realtimeSinceStartupAsDouble + 10;
                     while (CesiumMetalTexture.pendingReleases > 0)
                     {
@@ -118,12 +131,12 @@ public class TestLocalTile
         }
     }
 
-    private static IEnumerator Load(bool batch, int count)
+    private static IEnumerator Load(bool batch, int count, string fixture = null)
     {
         bool previous = Helpers.batchPrimitives;
         string path = Directory.CreateDirectory(Path.Combine(Application.temporaryCachePath,
             Guid.NewGuid().ToString())).FullName;
-        var scene = SceneManager.CreateScene("Local tile");
+        var scene = SceneManager.CreateScene("Local tile " + Path.GetFileName(path));
         AsyncOperation unload;
         var root = new GameObject("Local tile test");
         SceneManager.MoveGameObjectToScene(root, scene);
@@ -133,13 +146,19 @@ public class TestLocalTile
             Helpers.batchPrimitives = batch;
             if (count == 1)
             {
-                var texture = new Texture2D(1024, 1024, TextureFormat.RGBA32, false);
-                var pixels = texture.GetRawTextureData<Color32>();
-                for (int i = 0; i < pixels.Length; ++i)
-                    pixels[i] = new Color32(255, 32, 64, 255);
-                File.WriteAllBytes(Path.Combine(path, "texture.png"), texture.EncodeToPNG());
-                UnityEngine.Object.Destroy(texture);
-                WriteTile(path, @"{'attributes':{'POSITION':0,'TEXCOORD_1':6},'indices':1,'material':0}", true);
+                string file = fixture == null ? "texture.png" : "texture.ktx2";
+                if (fixture != null)
+                    File.Copy(fixture, Path.Combine(path, file));
+                else
+                {
+                    var texture = new Texture2D(1024, 1024, TextureFormat.RGBA32, false);
+                    var pixels = texture.GetRawTextureData<Color32>();
+                    for (int i = 0; i < pixels.Length; ++i)
+                        pixels[i] = new Color32(255, 32, 64, 255);
+                    File.WriteAllBytes(Path.Combine(path, "texture.png"), texture.EncodeToPNG());
+                    UnityEngine.Object.Destroy(texture);
+                }
+                WriteTile(path, @"{'attributes':{'POSITION':0,'TEXCOORD_1':6},'indices':1,'material':0}", file);
             }
             else
                 WriteTile(path, count == 0 ? Mixed : string.Join(",", Enumerable.Repeat(Triangle, count)));
@@ -180,7 +199,9 @@ public class TestLocalTile
                 var material = tile.GetComponentInChildren<MeshRenderer>(true).sharedMaterial;
                 Texture uploaded = material.GetTexture("_baseColorTexture");
                 Assert.IsNotNull(uploaded);
-                Assert.AreEqual(11, uploaded.mipmapCount);
+                Assert.AreEqual(fixture == null ? 11 : 9, uploaded.mipmapCount);
+                if (fixture != null)
+                    Assert.AreEqual(TextureFormat.ASTC_4x4, ((Texture2D)uploaded).format);
                 Assert.AreEqual(CesiumMetalTexture.enabled ? 1 : 0, CesiumMetalTexture.pendingReleases);
                 // Submit a draw, then evict without waiting for GPU completion.
                 var target = RenderTexture.GetTemporary(64, 64);
