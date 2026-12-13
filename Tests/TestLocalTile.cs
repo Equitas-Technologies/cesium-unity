@@ -26,6 +26,8 @@ public class TestLocalTile
         {'mode':0,'attributes':{'POSITION':0},'extensions':{'KHR_gaussian_splatting':{}}},
         {'attributes':{'POSITION':0,'NORMAL':4,'TEXCOORD_0':5,'_CESIUMOVERLAY_0':5,'TEXCOORD_1':6},'indices':1,'material':0},
         {'mode':0,'attributes':{'POSITION':0,'COLOR_0':7,'KHR_gaussian_splatting:ROTATION':7,'KHR_gaussian_splatting:SCALE':8},'extensions':{'KHR_gaussian_splatting':{}}},
+        {'attributes':{'POSITION':0,'NORMAL':4,'TEXCOORD_0':5,'_CESIUMOVERLAY_0':5,'TEXCOORD_1':6},'material':0},
+        {'attributes':{'POSITION':0,'NORMAL':99,'TEXCOORD_0':99,'_CESIUMOVERLAY_0':99,'TEXCOORD_1':6},'indices':1,'material':1},
         {'attributes':{'POSITION':0,'NORMAL':99,'TEXCOORD_0':99,'_CESIUMOVERLAY_0':99,'TEXCOORD_1':6},'material':1}";
 
     private static void WriteTile(string directory, string primitives, string texture = null)
@@ -193,7 +195,7 @@ public class TestLocalTile
             Debug.Log($"CesiumTileFrame,{count},{batch},{maxFrame * 1000:F3}");
             Assert.IsNotNull(tile);
             Assert.AreEqual(scene, tile.scene);
-            Assert.AreEqual(count == 0 ? 3 : count, tile.transform.childCount);
+            Assert.AreEqual(count == 0 ? 5 : count, tile.transform.childCount);
             if (count > 1)
             {
                 // Sample after the timed interval. Keep readable buffer bytes
@@ -229,10 +231,12 @@ public class TestLocalTile
             if (count == 0)
             {
                 var meshes = tile.GetComponentsInChildren<MeshFilter>(true);
-                Assert.AreEqual(2, meshes.Length);
+                Assert.AreEqual(4, meshes.Length);
                 foreach (var filter in meshes)
                 {
                     Assert.AreEqual(3, filter.sharedMesh.normals.Length);
+                    foreach (var normal in filter.sharedMesh.normals)
+                        Assert.AreEqual(1.0f, Mathf.Abs(normal.z), 0.00001f);
                     Assert.AreEqual(3, filter.sharedMesh.uv.Length);
                     Assert.AreEqual(0, filter.sharedMesh.uv2.Length);
                 }
