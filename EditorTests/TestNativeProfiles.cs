@@ -20,6 +20,22 @@ public class TestNativeProfiles
         Assert.AreEqual(expected, NativePlayerSettings.Configuration(development, setting));
     }
 
+    [TestCase("Editor/Data", "Editor/Data/PlaybackEngines")]
+    [TestCase("Unity.app/Contents", "PlaybackEngines")]
+    public void FindsWebSdkInWindowsAndMacHubLayouts(string contents, string engines)
+    {
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+        try
+        {
+            var sdk = Directory.CreateDirectory(Path.Combine(root, engines, "WebGLSupport", "BuildTools", "Emscripten"));
+            Assert.AreEqual(sdk.FullName, Builder.FindEmscripten(Path.Combine(root, contents)));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
     [Test]
     public void RejectsInvalidProfiles()
     {

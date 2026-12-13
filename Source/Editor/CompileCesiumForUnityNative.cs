@@ -618,6 +618,25 @@ namespace CesiumForUnity
             }
         }
 
+        internal static string FindEmscripten(string contents)
+        {
+            // The Hub installs PlaybackEngines beside Unity.app on macOS.
+            // Source builds keep WebGLSupport alongside the Editor checkout.
+            string[] roots = {
+                Path.Combine(contents, "PlaybackEngines"),
+                Path.Combine(contents, "..", "..", "PlaybackEngines"),
+                Path.Combine(contents, "..", "..", "..", ".."),
+                Path.Combine(contents, "..", "..", "..", "..", "..")
+            };
+            foreach (string root in roots)
+            {
+                string sdk = Path.GetFullPath(Path.Combine(root, "WebGLSupport", "BuildTools", "Emscripten"));
+                if (Directory.Exists(sdk))
+                    return sdk;
+            }
+            throw new BuildFailedException($"Install WebGL Build Support for the Unity Editor at {contents}.");
+        }
+
         internal static void BuildNativeLibrary(LibraryToBuild library)
         {
             bool player = library.Platform != BuildTarget.NoTarget;
@@ -636,28 +655,8 @@ namespace CesiumForUnity
 
             if (library.Platform == BuildTarget.WebGL)
             {
-                // Find the Emscripten that ships with the Unity WebGL platform
-                var editorDir = EditorApplication.applicationContentsPath;
-                emscriptenDir = Path.Combine(editorDir, "PlaybackEngines", "WebGLSupport", "BuildTools", "Emscripten");
-                if (!Directory.Exists(emscriptenDir))
-                {
-                    // Check for editor built from source
-                    editorDir = new FileInfo(Path.Combine(editorDir, "..", "..", "..", "..")).FullName;
-                    emscriptenDir = Path.Combine(editorDir, "WebGLSupport", "BuildTools", "Emscripten");
-                    if (!Directory.Exists(emscriptenDir))
-                    {
-                        // Check for editor built from source on mac
-                        editorDir = new FileInfo(Path.Combine(editorDir, "..")).FullName;
-                        emscriptenDir = Path.Combine(editorDir, "WebGLSupport", "BuildTools", "Emscripten");
-                        if (!Directory.Exists(emscriptenDir))
-                        {
-                            UnityEngine.Debug.LogError($"Emscripten directory does not exist at: {emscriptenDir}. Cannot build Web version of CesiumForUnityNative.");
-                            throw new BuildFailedException("Missing Unity WebGL build tools.");
-                        }
-                    }
-                }
-
-                if (emscriptenDir.Contains(' '))
+                emscriptenDir = FindEmscripten(EditorApplication.applicationContentsPath);
+                if (Application.platform == RuntimePlatform.WindowsEditor && emscriptenDir.Contains(' '))
                 {
                     // Some ezvcpkg libraries like openssl fail to build if the path to compilation tools contains spaces.
                     // The default Unity install path on Windows does contain spaces as it's put into "Program Files".
@@ -714,6 +713,7 @@ namespace CesiumForUnity
                     if (library.Platform == BuildTarget.WebGL)
                     {
                         startInfo.EnvironmentVariables["EMSDK"] = emscriptenDir;
+                        startInfo.EnvironmentVariables["EMSCRIPTEN_ROOT"] = Path.Combine(emscriptenDir, "emscripten");
                         startInfo.EnvironmentVariables["EMCC_SKIP_SANITY_CHECK"] = "1";
                         startInfo.EnvironmentVariables["EM_FROZEN_CACHE"] = "1";
                         startInfo.EnvironmentVariables["EM_WORKAROUND_PYTHON_BUG_34780"] = "1";
@@ -731,7 +731,12 @@ namespace CesiumForUnity
                         var path = startInfo.EnvironmentVariables.ContainsKey("PATH") ? startInfo.EnvironmentVariables["PATH"] : "";
                         if (path == "")
                             path = Environment.GetEnvironmentVariable("Path");
-                        startInfo.EnvironmentVariables["PATH"] = $"{emscriptenDir}/emscripten;{emscriptenDir}/node;{emscriptenDir}/python;{emscriptenDir}/python/bin;{path}";
+                        startInfo.EnvironmentVariables["PATH"] = string.Join(Path.PathSeparator.ToString(),
+                            Path.Combine(emscriptenDir, "emscripten"),
+                            Path.Combine(emscriptenDir, "node"),
+                            Path.Combine(emscriptenDir, "python"),
+                            Path.Combine(emscriptenDir, "python", "bin"),
+                            path);
                     }
 
                     List<string> args = new List<string>()
