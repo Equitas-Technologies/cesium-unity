@@ -576,6 +576,7 @@ jobs:
           # Explicitly set the ezvcpkg path. Otherwise it will be `/.ezvcpkg` and the drive letter is ambiguous.
           $ENV:EZVCPKG_BASEDIR="D:/.ezvcpkg"
           # Run the build
+          $ENV:CESIUM_WEB_SMOKE="1"
           dotnet run --project Build~ package --platform Web
       - name: Print disk space 2
         if: success() || failure()    # run this step even if previous step failed
