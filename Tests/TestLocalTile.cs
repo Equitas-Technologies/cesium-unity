@@ -194,6 +194,24 @@ public class TestLocalTile
             Assert.IsNotNull(tile);
             Assert.AreEqual(scene, tile.scene);
             Assert.AreEqual(count == 0 ? 3 : count, tile.transform.childCount);
+            if (count > 1)
+            {
+                // Sample after the timed interval. Keep readable buffer bytes
+                // separate from Unity's total allocation for the mesh objects.
+                long readableBytes = 0, meshBytes = 0;
+                foreach (var filter in tile.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    Mesh mesh = filter.sharedMesh;
+                    meshBytes += UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(mesh);
+                    if (!mesh.isReadable)
+                        continue;
+                    for (int stream = 0; stream < mesh.vertexBufferCount; ++stream)
+                        readableBytes += (long)mesh.GetVertexBufferStride(stream) * mesh.vertexCount;
+                    int stride = mesh.indexFormat == UnityEngine.Rendering.IndexFormat.UInt16 ? 2 : 4;
+                    readableBytes += (long)mesh.GetIndexCount(0) * stride;
+                }
+                Debug.Log($"CesiumMeshMemory,{count},{batch},{readableBytes},{meshBytes}");
+            }
             if (count == 1)
             {
                 var material = tile.GetComponentInChildren<MeshRenderer>(true).sharedMaterial;
