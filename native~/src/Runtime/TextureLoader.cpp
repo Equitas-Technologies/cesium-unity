@@ -1,4 +1,6 @@
 #include "TextureLoader.h"
+#include "TextureUpload.h"
+#include "UnityLifetime.h"
 
 #include <CesiumGltf/Model.h>
 #include <CesiumGltf/Sampler.h>
@@ -75,6 +77,9 @@ getUncompressedPixelFormat(const CesiumImage::ImageAsset& image) {
 UnityEngine::Texture
 TextureLoader::loadTexture(const CesiumImage::ImageAsset& image, bool sRGB) {
   CESIUM_TRACE("TextureLoader::loadTexture");
+  if (!textureUploadSize(image))
+    return UnityEngine::Texture(nullptr);
+
   std::int32_t mipCount =
       image.mipPositions.empty() ? 1 : std::int32_t(image.mipPositions.size());
 
@@ -95,31 +100,12 @@ TextureLoader::loadTexture(const CesiumImage::ImageAsset& image, bool sRGB) {
       Unity::Collections::LowLevel::Unsafe::NativeArrayUnsafeUtility::
           GetUnsafeBufferPointerWithoutChecks(textureData));
 
-  size_t textureLength = textureData.Length();
-  assert(textureLength >= image.pixelData.size());
-
-  if (image.mipPositions.empty()) {
-    // No mipmaps, copy the whole thing and then let Unity generate mipmaps on a
-    // worker thread.
-    std::memcpy(pixels, image.pixelData.data(), image.pixelData.size());
-    result.Apply(false, true);
-  } else {
-    // Copy the mipmaps explicitly.
-    std::uint8_t* pWritePosition = pixels;
-    const std::byte* pReadBuffer = image.pixelData.data();
-
-    for (const ImageAssetMipPosition& mip : image.mipPositions) {
-      size_t start = mip.byteOffset;
-      size_t end = mip.byteOffset + mip.byteSize;
-      if (start >= textureLength || end > textureLength)
-        continue; // invalid mip spec, ignore it
-
-      std::memcpy(pWritePosition, pReadBuffer + start, mip.byteSize);
-      pWritePosition += mip.byteSize;
-    }
-
-    result.Apply(false, true);
+  if (textureData.Length() <= 0 ||
+      !copyTexture(image, pixels, size_t(textureData.Length()))) {
+    UnityLifetime::Destroy(result);
+    return UnityEngine::Texture(nullptr);
   }
+  result.Apply(false, true);
 
   return result;
 }
@@ -147,6 +133,9 @@ UnityEngine::Texture TextureLoader::loadTexture(
 
   const ImageAsset& imageCesium = *pImage->pAsset;
   UnityEngine::Texture unityTexture = loadTexture(imageCesium, sRGB);
+
+  if (unityTexture == nullptr)
+    return unityTexture;
 
   const Sampler* pSampler = Model::getSafe(&model.samplers, texture.sampler);
   if (pSampler) {

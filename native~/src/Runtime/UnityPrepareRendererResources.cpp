@@ -2406,6 +2406,8 @@ void* UnityPrepareRendererResources::prepareRasterInMainThread(
       rasterTile.getImage();
   auto pTexture = std::make_unique<UnityEngine::Texture>(
       TextureLoader::loadTexture(*pImage, true));
+  if (*pTexture == nullptr)
+    return nullptr;
 
   // The pixels are no longer needed once uploaded.
   if (!pImage->getDepot()) {
