@@ -91,6 +91,7 @@ namespace CesiumForUnity
 
             GameObject go = new GameObject();
             go.name = go.name;
+            Helpers.CreatePrimitiveBatch(go, 2);
             go = new GameObject("name");
             go.SetActive(go.activeInHierarchy);
             int layer = go.layer;

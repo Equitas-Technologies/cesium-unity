@@ -2043,6 +2043,20 @@ void* UnityPrepareRendererResources::prepareInMainThread(
     }
   }
 
+  const int32_t accepted = int32_t(std::count_if(
+      primitiveInfos.begin(),
+      primitiveInfos.end(),
+      [](const CesiumPrimitiveInfo& info) { return info.mode != -1; }));
+  auto batch = CesiumForUnity::Helpers::CreatePrimitiveBatch(
+      this->_tilesetGameObject, accepted);
+  int32_t nextObject = 0;
+  ScopeGuard unused([&]() {
+    if (batch != nullptr) {
+      for (; nextObject < batch.Length(); ++nextObject)
+        UnityLifetime::Destroy(batch[nextObject]);
+    }
+  });
+
   model.forEachPrimitiveInScene(
       -1,
       [&meshes,
@@ -2052,6 +2066,8 @@ void* UnityPrepareRendererResources::prepareInMainThread(
        &pModelGameObject,
        &tileTransform,
        &meshIndex,
+       &batch,
+       &nextObject,
        &renderedMeshes,
        &pLoadThreadResult,
        &primitiveInfoIndex,
@@ -2108,9 +2124,14 @@ void* UnityPrepareRendererResources::prepareInMainThread(
         }
 
         int64_t primitiveIndex = &primitive - &mesh.primitives[0];
-        UnityEngine::GameObject primitiveGameObject(System::String(
+        System::String primitiveName(
             "Mesh " + std::to_string(currentPrimitiveInfoIndex) +
-            " Primitive " + std::to_string(primitiveIndex)));
+            " Primitive " + std::to_string(primitiveIndex));
+        UnityEngine::GameObject primitiveGameObject =
+            batch == nullptr ? UnityEngine::GameObject(primitiveName)
+                             : batch[nextObject++];
+        if (batch != nullptr)
+          primitiveGameObject.name(primitiveName);
         if (showTilesInHierarchy) {
           primitiveGameObject.hideFlags(UnityEngine::HideFlags::DontSave);
         } else {

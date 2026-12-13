@@ -1,5 +1,12 @@
 ﻿using System;
 using Unity.Mathematics;
+using Unity.Collections;
+using UnityEngine.SceneManagement;
+#if UNITY_6000_4_OR_NEWER
+using BatchId = UnityEngine.EntityId;
+#else
+using BatchId = System.Int32;
+#endif
 using UnityEditor;
 using UnityEngine;
 
@@ -208,6 +215,73 @@ namespace CesiumForUnity
               return m;
             }
             return ((m % n) + n) % n;
+        }
+
+        // Opt in while evaluating the cost of batching across Unity versions.
+#if CESIUM_BATCH_PRIMITIVES
+        internal static bool batchPrimitives = true;
+#else
+        internal static bool batchPrimitives = false;
+#endif
+
+        public static GameObject[] CreatePrimitiveBatch(GameObject tileset, int count)
+        {
+            if (!batchPrimitives || count < 2)
+                return null;
+
+            var scene = tileset.scene;
+            if (!scene.IsValid() || !scene.isLoaded)
+                return null;
+
+            var objects = new GameObject[count];
+            // Keep the original as the first primitive so no temporary object
+            // survives the batch or needs to be destroyed on the happy path.
+            using var ids = new NativeArray<BatchId>(count - 1, Allocator.Temp);
+            using var transforms = new NativeArray<BatchId>(count - 1, Allocator.Temp);
+            objects[0] = new GameObject();
+            try
+            {
+                SceneManager.MoveGameObjectToScene(objects[0], scene);
+#if UNITY_6000_4_OR_NEWER
+                GameObject.InstantiateGameObjects(objects[0].GetEntityId(), ids.Length, ids, transforms, scene);
+                var resolved = new System.Collections.Generic.List<UnityEngine.Object>(ids.Length);
+                Resources.EntityIdsToObjectList(ids, resolved);
+#else
+                GameObject.InstantiateGameObjects(objects[0].GetInstanceID(), ids.Length, ids, transforms, scene);
+                var resolved = new System.Collections.Generic.List<UnityEngine.Object>(ids.Length);
+                Resources.InstanceIDToObjectList(ids, resolved);
+#endif
+                for (int i = 0; i < ids.Length; ++i)
+                {
+                    objects[i + 1] = (GameObject)resolved[i];
+                    if (!objects[i + 1] || objects[i + 1].scene != scene)
+                        throw new InvalidOperationException("Could not resolve primitive in tileset scene");
+                }
+                return objects;
+            }
+            catch
+            {
+                foreach (var id in ids)
+                {
+#if UNITY_6000_4_OR_NEWER
+                    var clone = Resources.EntityIdToObject(id);
+#else
+                    var clone = Resources.InstanceIDToObject(id);
+#endif
+                    if (clone)
+                        DestroyBatchObject(clone);
+                }
+                DestroyBatchObject(objects[0]);
+                throw;
+            }
+        }
+
+        private static void DestroyBatchObject(UnityEngine.Object obj)
+        {
+            if (Application.isPlaying)
+                UnityEngine.Object.Destroy(obj);
+            else
+                UnityEngine.Object.DestroyImmediate(obj);
         }
 
         public static ulong GetObjectId(UnityEngine.Object o)
