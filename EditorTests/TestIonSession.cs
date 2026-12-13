@@ -5,6 +5,7 @@ using System.Collections;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -29,16 +30,96 @@ public class TestIonSession
         request.Response.Close(Encoding.UTF8.GetBytes(json), false);
     }
 
-    [UnityTest]
-    public IEnumerator DelayedAssetsCannotReplaceNewLogin()
+    private static HttpListener Listen(out string url)
     {
         var socket = new TcpListener(IPAddress.Loopback, 0);
         socket.Start();
-        string url = "http://" + socket.LocalEndpoint + "/";
+        url = "http://" + socket.LocalEndpoint + "/";
         socket.Stop();
-        using var listener = new HttpListener();
+        var listener = new HttpListener();
         listener.Prefixes.Add(url);
         listener.Start();
+        return listener;
+    }
+
+    [UnityTest]
+    public IEnumerator QuickAddRetriesAfterErrorAndIgnoresClosedWindow()
+    {
+        using var listener = Listen(out string url);
+        var manager = CesiumIonServerManager.instance;
+        // Avoid the public setter, which saves the selected server and changes
+        // defaults for newly created scene objects.
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var current = typeof(CesiumIonServerManager).GetField("_currentCesiumIonServer", flags);
+        var sessions = (System.Collections.IDictionary)typeof(CesiumIonServerManager)
+            .GetField("_sessions", flags).GetValue(manager);
+        var previous = current.GetValue(manager);
+        var server = ScriptableObject.CreateInstance<CesiumIonServer>();
+        server.apiUrl = server.serverUrl = url;
+        using var session = manager.GetSession(server);
+        var window = ScriptableObject.CreateInstance<CesiumEditorWindow>();
+        var add = typeof(CesiumEditorWindow).GetMethod("AddAssetFromIon", flags);
+        void Click() => add.Invoke(window, new object[] { "Terrain", "Terrain", 42L, "", -1L });
+        int warnings = 0;
+        void Observe(string message, string trace, LogType type)
+        {
+            if (type == LogType.Warning && message.StartsWith("Quick Add did not complete. Please retry."))
+                ++warnings;
+        }
+
+        Application.logMessageReceived += Observe;
+        try
+        {
+            session.Connect();
+            var app = listener.GetContextAsync();
+            yield return Pump(session, () => app.IsCompleted);
+            Reply(app.Result, "{\"applicationMode\":\"single-user\"}");
+            yield return Pump(session, session.IsConnected);
+
+            current.SetValue(manager, server);
+            // A refused connection rejects the transport future. A 503 below
+            // follows the separate resolved-but-unsuccessful response path.
+            listener.Stop();
+            Click();
+            yield return Pump(session, () => warnings == 1);
+            listener.Start();
+
+            Click();
+            var first = listener.GetContextAsync();
+            yield return Pump(session, () => first.IsCompleted);
+            Assert.AreEqual("/v1/assets/42", first.Result.Request.Url.AbsolutePath);
+            Reply(first.Result, "{\"message\":\"offline\"}", 503);
+            yield return Pump(session, () => warnings == 2);
+
+            Click();
+            var second = listener.GetContextAsync();
+            yield return Pump(session, () => second.IsCompleted);
+            Assert.AreEqual("/v1/assets/42", second.Result.Request.Url.AbsolutePath);
+            UnityEngine.Object.DestroyImmediate(window);
+            Reply(second.Result, "{\"message\":\"closed\"}", 503);
+            for (int i = 0; i < 20; ++i)
+            {
+                session.Tick();
+                yield return null;
+            }
+            Assert.AreEqual(2, warnings);
+        }
+        finally
+        {
+            Application.logMessageReceived -= Observe;
+            current.SetValue(manager, previous);
+            if (window)
+                UnityEngine.Object.DestroyImmediate(window);
+            session.Disconnect();
+            sessions.Remove(server);
+            UnityEngine.Object.DestroyImmediate(server);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator DelayedAssetsCannotReplaceNewLogin()
+    {
+        using var listener = Listen(out string url);
         var server = ScriptableObject.CreateInstance<CesiumIonServer>();
         server.apiUrl = server.serverUrl = url;
         using var session = new CesiumIonSession(server);

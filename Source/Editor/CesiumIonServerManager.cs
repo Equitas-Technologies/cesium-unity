@@ -114,6 +114,10 @@ namespace CesiumForUnity
         internal void SetUserAccessTokenAndRefreshToken(CesiumIonServer server, string token, string refreshToken)
         {
             int index = this._userAccessTokenMap.FindIndex(record => record.server == server);
+            // Single-user connections and canceled logins have no credentials
+            // to persist. Avoid saving an empty entry for a temporary server.
+            if (index < 0 && string.IsNullOrEmpty(token) && string.IsNullOrEmpty(refreshToken))
+                return;
             if (index >= 0)
             {
                 UserAccessTokenRecord record = this._userAccessTokenMap[index];
