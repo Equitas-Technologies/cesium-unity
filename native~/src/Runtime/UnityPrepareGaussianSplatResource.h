@@ -19,7 +19,7 @@ namespace CesiumForUnityNative {
  * @param meshPrimitive The CesiumGltf::MeshPrimitive to extract data from.
  * @param asset The DotNet::Gsplat::GsplatAssetSpark to populate with data.
  */
-void populateGsplatAsset(
+[[nodiscard]] bool populateGsplatAsset(
     const CesiumGltf::Model& model,
     const CesiumGltf::MeshPrimitive& meshPrimitive,
     DotNet::Gsplat::GsplatAssetSpark& asset);

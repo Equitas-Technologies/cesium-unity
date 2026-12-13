@@ -401,13 +401,13 @@ bool writeScales(
 
 } // namespace
 
-void populateGsplatAsset(
+bool populateGsplatAsset(
     const CesiumGltf::Model& model,
     const CesiumGltf::MeshPrimitive& meshPrimitive,
     DotNet::Gsplat::GsplatAssetSpark& asset) {
 
   const int32_t numShBands = countShBandsOnPrimitive(meshPrimitive);
-  asset.SHBands(numShBands);
+
 
   // We need to get:
   // - Color as a uint32
@@ -420,7 +420,7 @@ void populateGsplatAsset(
   if (positionIt == meshPrimitive.attributes.end()) {
     UnityEngine::Debug::LogError(
         System::String("Mesh primitive has no 'POSITION' attribute"));
-    return;
+    return false;
   }
 
   CesiumGltf::AccessorView<glm::vec3> positionView(model, positionIt->second);
@@ -429,18 +429,15 @@ void populateGsplatAsset(
         "'POSITION' accessor view on mesh primitive returned invalid "
         "status: {}",
         (int32_t)positionView.status())));
-    return;
+    return false;
   }
 
-  asset.SplatCount(positionView.size());
+  const int64_t splatCount = positionView.size();
+  if (splatCount <= 0 || splatCount > INT32_MAX / 4)
+    return false;
   std::vector<Uint4> splatData(positionView.size());
   DotNet::System::Array1<DotNet::Unity::Mathematics::uint4> splats(
       positionView.size());
-
-  if (positionView.size() == 0) {
-    // Just ignore it.
-    return;
-  }
 
   // We are going to do some very precise bit twiddling to put the components
   // into the `uint4` array in a way that's generic across
@@ -498,7 +495,7 @@ void populateGsplatAsset(
           "Mesh primitive has no '{}' attribute and no 'COLOR_0' fallback",
           !hasSh0 ? "KHR_gaussian_splatting:SH_DEGREE_0_COEF_0"
                   : "KHR_gaussian_splatting:OPACITY")));
-      return;
+      return false;
     }
 
     CesiumGltf::Accessor colorAccessor =
@@ -510,7 +507,7 @@ void populateGsplatAsset(
               meshPrimitive,
               colorAccessor,
               splatData)) {
-        return;
+        return false;
       }
       break;
     case CesiumGltf::Accessor::ComponentType::UNSIGNED_BYTE:
@@ -519,7 +516,7 @@ void populateGsplatAsset(
               meshPrimitive,
               colorAccessor,
               splatData)) {
-        return;
+        return false;
       }
       break;
     case CesiumGltf::Accessor::ComponentType::UNSIGNED_SHORT:
@@ -528,7 +525,7 @@ void populateGsplatAsset(
               meshPrimitive,
               colorAccessor,
               splatData)) {
-        return;
+        return false;
       }
       break;
     default:
@@ -538,12 +535,12 @@ void populateGsplatAsset(
           CesiumGltf::convertPropertyComponentTypeToString(
               CesiumGltf::convertAccessorComponentTypeToPropertyComponentType(
                   colorAccessor.componentType)))));
-      return;
+      return false;
     }
   }
 
   if (hasSh0 && !writeShDegree0Colors(model, sh0It->second, splatData)) {
-    return;
+    return false;
   }
 
   if (hasOpacity) {
@@ -552,17 +549,17 @@ void populateGsplatAsset(
     switch (opacityAccessor.componentType) {
     case CesiumGltf::Accessor::ComponentType::FLOAT:
       if (!writeOpacities<float>(model, opacityAccessor, splatData)) {
-        return;
+        return false;
       }
       break;
     case CesiumGltf::Accessor::ComponentType::UNSIGNED_BYTE:
       if (!writeOpacities<uint8_t>(model, opacityAccessor, splatData)) {
-        return;
+        return false;
       }
       break;
     case CesiumGltf::Accessor::ComponentType::UNSIGNED_SHORT:
       if (!writeOpacities<uint16_t>(model, opacityAccessor, splatData)) {
-        return;
+        return false;
       }
       break;
     default:
@@ -572,7 +569,7 @@ void populateGsplatAsset(
           CesiumGltf::convertPropertyComponentTypeToString(
               CesiumGltf::convertAccessorComponentTypeToPropertyComponentType(
                   opacityAccessor.componentType)))));
-      return;
+      return false;
     }
   }
 
@@ -582,7 +579,7 @@ void populateGsplatAsset(
     UnityEngine::Debug::LogError(System::String(
         "Mesh primitive has no 'KHR_gaussian_splatting:ROTATION' "
         "attribute"));
-    return;
+    return false;
   }
 
   CesiumGltf::Accessor rotationAccessor =
@@ -594,7 +591,7 @@ void populateGsplatAsset(
             meshPrimitive,
             rotationAccessor,
             splatData)) {
-      return;
+      return false;
     }
     break;
   case CesiumGltf::Accessor::ComponentType::BYTE:
@@ -603,7 +600,7 @@ void populateGsplatAsset(
             meshPrimitive,
             rotationAccessor,
             splatData)) {
-      return;
+      return false;
     }
     break;
   case CesiumGltf::Accessor::ComponentType::SHORT:
@@ -612,7 +609,7 @@ void populateGsplatAsset(
             meshPrimitive,
             rotationAccessor,
             splatData)) {
-      return;
+      return false;
     }
     break;
   default:
@@ -623,7 +620,7 @@ void populateGsplatAsset(
         CesiumGltf::convertPropertyComponentTypeToString(
             CesiumGltf::convertAccessorComponentTypeToPropertyComponentType(
                 rotationAccessor.componentType)))));
-    return;
+    return false;
   }
 
   const std::unordered_map<std::string, int32_t>::const_iterator scaleIt =
@@ -631,7 +628,7 @@ void populateGsplatAsset(
   if (scaleIt == meshPrimitive.attributes.end()) {
     UnityEngine::Debug::LogError(System::String(
         "Mesh primitive has no 'KHR_gaussian_splatting:SCALE' attribute"));
-    return;
+    return false;
   }
 
   CesiumGltf::Accessor scaleAccessor =
@@ -643,7 +640,7 @@ void populateGsplatAsset(
             meshPrimitive,
             scaleAccessor,
             splatData)) {
-      return;
+      return false;
     }
     break;
   case CesiumGltf::Accessor::ComponentType::UNSIGNED_BYTE:
@@ -652,7 +649,7 @@ void populateGsplatAsset(
             meshPrimitive,
             scaleAccessor,
             splatData)) {
-      return;
+      return false;
     }
     break;
   case CesiumGltf::Accessor::ComponentType::UNSIGNED_SHORT:
@@ -661,7 +658,7 @@ void populateGsplatAsset(
             meshPrimitive,
             scaleAccessor,
             splatData)) {
-      return;
+      return false;
     }
     break;
   default:
@@ -671,7 +668,7 @@ void populateGsplatAsset(
         CesiumGltf::convertPropertyComponentTypeToString(
             CesiumGltf::convertAccessorComponentTypeToPropertyComponentType(
                 scaleAccessor.componentType)))));
-    return;
+    return false;
   }
 
   for (int32_t i = 0; i < splats.Length(); i++) {
@@ -688,29 +685,28 @@ void populateGsplatAsset(
 
   // Validate all SH accessors before writing any packed SH data, so that a
   // failure in a higher band doesn't leave the asset partially populated.
-  const int64_t splatCount = asset.SplatCount();
   std::vector<CesiumGltf::AccessorView<glm::vec3>> sh1Views;
   std::vector<CesiumGltf::AccessorView<glm::vec3>> sh2Views;
   std::vector<CesiumGltf::AccessorView<glm::vec3>> sh3Views;
   if (numShBands >= 1 &&
       !getShCoeffViews(model, meshPrimitive, 1, splatCount, sh1Views)) {
-    return;
+    return false;
   }
 
   if (numShBands >= 2 &&
       !getShCoeffViews(model, meshPrimitive, 2, splatCount, sh2Views)) {
-    return;
+    return false;
   }
 
   if (numShBands >= 3 &&
       !getShCoeffViews(model, meshPrimitive, 3, splatCount, sh3Views)) {
-    return;
+    return false;
   }
 
   if (numShBands >= 1) {
     // pack SH1
-    System::Array1<uint32_t> sh1(asset.SplatCount() * 2);
-    for (int32_t i = 0; i < asset.SplatCount(); i++) {
+    System::Array1<uint32_t> sh1(splatCount * 2);
+    for (int32_t i = 0; i < splatCount; i++) {
       uint32_t out[2] = {0, 0};
       for (int32_t j = 0; j < 3; j++) {
         const glm::vec3& coeff = sh1Views[j][i];
@@ -741,8 +737,8 @@ void populateGsplatAsset(
   }
 
   if (numShBands >= 2) {
-    System::Array1<uint32_t> sh2(asset.SplatCount() * 4);
-    for (int32_t i = 0; i < asset.SplatCount(); i++) {
+    System::Array1<uint32_t> sh2(splatCount * 4);
+    for (int32_t i = 0; i < splatCount; i++) {
       const glm::vec3& c0 = sh2Views[0][i];
       const glm::vec3& c1 = sh2Views[1][i];
       const glm::vec3& c2 = sh2Views[2][i];
@@ -762,8 +758,8 @@ void populateGsplatAsset(
   }
 
   if (numShBands >= 3) {
-    System::Array1<uint32_t> sh3(asset.SplatCount() * 4);
-    for (int32_t i = 0; i < asset.SplatCount(); i++) {
+    System::Array1<uint32_t> sh3(splatCount * 4);
+    for (int32_t i = 0; i < splatCount; i++) {
       uint32_t out[4] = {0, 0, 0, 0};
       for (int32_t j = 0; j < 7; j++) {
         const glm::vec3& coeff = sh3Views[j][i];
@@ -793,6 +789,9 @@ void populateGsplatAsset(
     }
     asset.PackedSH3(sh3);
   }
+  asset.SHBands(numShBands);
+  asset.SplatCount(int32_t(splatCount));
+  return true;
 }
 
 } // namespace CesiumForUnityNative

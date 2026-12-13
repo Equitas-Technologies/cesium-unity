@@ -1122,22 +1122,23 @@ void populateMeshData(
  */
 void populateGsplatAssets(
     const CesiumGltf::Model& model,
+    std::vector<CesiumPrimitiveInfo>& infos,
     const System::Array1<DotNet::Gsplat::GsplatAssetSpark>& splatAssets) {
-  int32_t splatDataInstance = 0;
+  size_t index = 0;
   model.forEachPrimitiveInScene(
       -1,
-      [&splatAssets, &splatDataInstance](
+      [&splatAssets, &infos, &index](
           const Model& gltf,
           const Node& /*node*/,
           const Mesh& /*mesh*/,
           const MeshPrimitive& primitive,
           const glm::dmat4& /*transform*/) {
-        if (primitive.hasExtension<ExtensionKhrGaussianSplatting>() &&
-            primitive.mode == MeshPrimitive::Mode::POINTS) {
-          DotNet::Gsplat::GsplatAssetSpark splatAsset =
-              splatAssets[splatDataInstance++];
-          populateGsplatAsset(gltf, primitive, splatAsset);
-        }
+        auto& info = infos[index++];
+        if (info.gsplatIndex < 0)
+          return;
+        auto asset = splatAssets[info.gsplatIndex];
+        if (populateGsplatAsset(gltf, primitive, asset))
+          info.mode = MeshPrimitive::Mode::POINTS;
       });
 }
 
@@ -1149,13 +1150,20 @@ System::Array1<DotNet::Gsplat::GsplatAssetSpark>
 createGsplatAssets(int32_t numberOfSplatPrimitives) {
   System::Array1<DotNet::Gsplat::GsplatAssetSpark> gsplatAssets(
       numberOfSplatPrimitives);
+  ScopeGuard cleanup([&]() {
+    for (int32_t i = 0; i < numberOfSplatPrimitives; ++i) {
+      if (gsplatAssets[i] != nullptr)
+        UnityLifetime::Destroy(gsplatAssets[i]);
+    }
+  });
   for (int32_t i = 0; i < numberOfSplatPrimitives; i++) {
     DotNet::Gsplat::GsplatAssetSpark asset =
         UnityEngine::ScriptableObject::CreateInstance<
             DotNet::Gsplat::GsplatAssetSpark>();
-    asset.hideFlags(UnityEngine::HideFlags::HideAndDontSave);
     gsplatAssets.Item(i, asset);
+    asset.hideFlags(UnityEngine::HideFlags::HideAndDontSave);
   }
+  cleanup.release();
   return gsplatAssets;
 }
 
@@ -1237,11 +1245,13 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
     const CesiumAsync::AsyncSystem& asyncSystem,
     const UnityEngine::GameObject& tileset,
     IntermediateLoadThreadResult&& workerResult) {
+  ScopeGuard assetsGuard([&]() {
+    destroyGsplatAssets(workerResult.meshDataResult.splatDataArray);
+  });
   if (tileset == nullptr) {
     // Tileset GameObject was deleted while we were loading a tile
     // (possibly play mode was exited or another cause).
     workerResult.meshDataResult.meshDataArray.Dispose();
-    destroyGsplatAssets(workerResult.meshDataResult.splatDataArray);
     return asyncSystem.createResolvedFuture(TileLoadResultAndRenderResources{
         std::move(workerResult.tileLoadResult),
         nullptr});
@@ -1334,19 +1344,30 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
     }
 
     if (objectIds.size() > 0) {
+      assetsGuard.release();
 #ifndef __EMSCRIPTEN__
       return asyncSystem.runInWorkerThread(
 #else
       // Unity Wasm can only access managed code from the main thread.
       return asyncSystem.runInMainThread(
 #endif
-          [workerResult = std::move(workerResult),
+          [asyncSystem, workerResult = std::move(workerResult),
            objectIds = std::move(objectIds),
            meshes = std::move(meshes)]() mutable {
+            ScopeGuard cleanup([&]() {
+              asyncSystem.runInMainThread(
+                  [assets = std::move(workerResult.meshDataResult.splatDataArray),
+                   meshes = std::move(meshes)]() {
+                    destroyGsplatAssets(assets);
+                    for (int i = 0; i < meshes.Length(); ++i)
+                      UnityLifetime::Destroy(meshes[i]);
+                  });
+            });
             for (std::uint64_t objectID : objectIds) {
               CesiumForUnity::Helpers::BakeMeshFromId(objectID);
             }
 
+            cleanup.release();
             LoadThreadResult* pResult = new LoadThreadResult{
                 std::move(meshes),
                 std::move(workerResult.meshDataResult.splatDataArray),
@@ -1358,6 +1379,7 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
     }
   }
 
+  assetsGuard.release();
   LoadThreadResult* pResult = new LoadThreadResult{
       std::move(meshes),
       std::move(workerResult.meshDataResult.splatDataArray),
@@ -1432,18 +1454,20 @@ UnityPrepareRendererResources::prepareInLoadThread(
     for (size_t i = 0; i < bufferedMeshes.size(); ++i) {
       applyBufferedMeshData(bufferedMeshes[i], meshDataArray[int32_t(i)]);
     }
-    sg.release();
     bufferedMeshes.clear();
 
     // Unity Wasm can only access managed code from the main thread, so the
     // splat assets are populated here.
     System::Array1<DotNet::Gsplat::GsplatAssetSpark> splatAssets =
         createGsplatAssets(numberOfSplatPrimitives);
+    ScopeGuard cleanup([&]() { destroyGsplatAssets(splatAssets); });
     if (const CesiumGltf::Model* pModel =
             std::get_if<CesiumGltf::Model>(&tileLoadResult.contentKind)) {
-      populateGsplatAssets(*pModel, splatAssets);
+      populateGsplatAssets(*pModel, primitiveInfos, splatAssets);
     }
 
+    cleanup.release();
+    sg.release();
     return createMeshes(
         asyncSystem,
         tileset,
@@ -1463,13 +1487,15 @@ UnityPrepareRendererResources::prepareInLoadThread(
                   System::Array1<DotNet::Gsplat::GsplatAssetSpark>> {
             // Allocate a MeshDataArray for the primitives.
             // Unfortunately, this must be done on the main thread.
-            return {
-                UnityEngine::Mesh::AllocateWritableMeshData(
-                    numberOfMeshPrimitives),
-                createGsplatAssets(numberOfSplatPrimitives)};
+            auto meshes = UnityEngine::Mesh::AllocateWritableMeshData(
+                numberOfMeshPrimitives);
+            ScopeGuard cleanup([&]() { meshes.Dispose(); });
+            auto assets = createGsplatAssets(numberOfSplatPrimitives);
+            cleanup.release();
+            return {std::move(meshes), std::move(assets)};
           })
       .thenInWorkerThread(
-          [tileLoadResult = std::move(tileLoadResult),
+          [asyncSystem, tileLoadResult = std::move(tileLoadResult),
            options](std::tuple<
                     UnityEngine::MeshDataArray,
                     System::Array1<DotNet::Gsplat::GsplatAssetSpark>>&&
@@ -1479,7 +1505,11 @@ UnityPrepareRendererResources::prepareInLoadThread(
                 std::move(std::get<1>(result)),
                 {}};
             // Free the MeshDataArray if something goes wrong.
-            ScopeGuard sg([&meshDataResult]() {
+            ScopeGuard sg([&meshDataResult, &asyncSystem]() {
+              asyncSystem.runInMainThread(
+                  [assets = std::move(meshDataResult.splatDataArray)]() {
+                    destroyGsplatAssets(assets);
+                  });
               meshDataResult.meshDataArray.Dispose();
             });
 
@@ -1493,7 +1523,10 @@ UnityPrepareRendererResources::prepareInLoadThread(
             if (const CesiumGltf::Model* pModel =
                     std::get_if<CesiumGltf::Model>(
                         &tileLoadResult.contentKind)) {
-              populateGsplatAssets(*pModel, meshDataResult.splatDataArray);
+              populateGsplatAssets(
+                  *pModel,
+                  meshDataResult.primitiveInfos,
+                  meshDataResult.splatDataArray);
             }
 
             // We're returning the MeshDataArray, so don't free it.
@@ -1921,6 +1954,8 @@ void* UnityPrepareRendererResources::prepareInMainThread(
       content.getRenderContent();
   if (!pRenderContent) {
     destroyGsplatAssets(splatAssets);
+    for (int i = 0; i < meshes.Length(); ++i)
+      UnityLifetime::Destroy(meshes[i]);
     return nullptr;
   }
 
@@ -2050,8 +2085,10 @@ void* UnityPrepareRendererResources::prepareInMainThread(
           }
         }
 
-        if (currentMeshIndex >= 0 && primitiveInfo.mode == -1) {
-          UnityLifetime::Destroy(meshes[currentMeshIndex]);
+        if (primitiveInfo.mode == -1) {
+          // Failed splats keep their slots until the unattached asset sweep.
+          if (currentMeshIndex >= 0)
+            UnityLifetime::Destroy(meshes[currentMeshIndex]);
           return;
         }
 
