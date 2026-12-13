@@ -65,13 +65,17 @@ void CesiumEditorWindowImpl::AddAssetFromIon(
     return;
   }
 
-  if (this->_itemsBeingAdded.find(name.ToStlString()) !=
-      this->_itemsBeingAdded.end()) {
-    // Add is already in progress.
+  auto request = this->_quickAdd.begin(name.ToStlString());
+  if (!request)
     return;
-  }
 
-  this->_itemsBeingAdded.insert(name.ToStlString());
+  const auto session = getSession();
+  const auto generation = session.NativeImplementation().generation();
+  auto active = [window, request, session, generation]() {
+    return !request->owner.expired() && window != nullptr &&
+           session.NativeImplementation().generation() == generation &&
+           &getNativeSession() == &session.NativeImplementation();
+  };
 
   std::vector<int64_t> assetIDs{tilesetID};
   if (overlayID > 0) {
@@ -80,17 +84,19 @@ void CesiumEditorWindowImpl::AddAssetFromIon(
 
   SelectIonTokenWindowImpl::SelectAndAuthorizeToken(getServer(), assetIDs)
       .thenInMainThread(
-          [connection, tilesetID](
-              const std::optional<CesiumIonClient::Token>& /*maybeToken*/) {
-            // If token selection was canceled, or if an error occurred while
-            // selecting the token, ignore it and create the tileset anyway.
-            // It's already been logged if necessary, and we can let the user
-            // sort out the problem using the resulting Troubleshooting panel.
+          [connection, tilesetID, active](
+              const std::optional<CesiumIonClient::Token>& token) {
+            if (!token || !active())
+              throw std::runtime_error("Token selection canceled");
             return connection->asset(tilesetID);
           })
       .thenInMainThread(
-          [connection, tilesetID, overlayID](
+          [connection, tilesetID, overlayID, active](
               CesiumIonClient::Response<CesiumIonClient::Asset>&& response) {
+            if (!active())
+              throw std::runtime_error("Window closed or session changed");
+            if (!response.value && response.httpStatusCode != 404)
+              throw std::runtime_error(response.errorMessage);
             if (!response.value.has_value()) {
               return connection->getAsyncSystem().createResolvedFuture<int64_t>(
                   std::move(int64_t(tilesetID)));
@@ -101,6 +107,8 @@ void CesiumEditorWindowImpl::AddAssetFromIon(
                   [overlayID](
                       CesiumIonClient::Response<CesiumIonClient::Asset>&&
                           overlayResponse) {
+                    if (!overlayResponse.value && overlayResponse.httpStatusCode != 404)
+                      throw std::runtime_error(overlayResponse.errorMessage);
                     return overlayResponse.value.has_value()
                                ? int64_t(-1)
                                : int64_t(overlayID);
@@ -110,12 +118,13 @@ void CesiumEditorWindowImpl::AddAssetFromIon(
                   -1);
             }
           })
-      .thenInMainThread([this,
-                         name,
+      .thenInMainThread([active,
                          tilesetName,
                          overlayName,
                          tilesetID,
                          overlayID](int64_t missingAsset) {
+        if (!active())
+          return;
         if (missingAsset != -1) {
           System::String assetName =
               missingAsset == tilesetID ? tilesetName : overlayName;
@@ -147,8 +156,11 @@ void CesiumEditorWindowImpl::AddAssetFromIon(
 
           UnityEditor::Selection::activeGameObject(tileset.gameObject());
         }
-
-        this->_itemsBeingAdded.erase(name.ToStlString());
+      })
+      .catchInMainThread([active](std::exception&& e) {
+        if (active())
+          UnityEngine::Debug::LogWarning(System::String(
+              std::string("Quick Add did not complete. Please retry. ") + e.what()));
       });
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CesiumImpl.h"
+#include "QuickAdd.h"
 
 #include <DotNet/CesiumForUnity/Cesium3DTileset.h>
 #include <DotNet/System/String.h>
@@ -31,6 +32,6 @@ public:
       int64_t overlayID);
 
 private:
-  std::unordered_set<std::string> _itemsBeingAdded;
+  QuickAdd _quickAdd;
 };
 } // namespace CesiumForUnityNative
