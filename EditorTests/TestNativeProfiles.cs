@@ -8,6 +8,8 @@ using Builder = CesiumForUnity.CompileCesiumForUnityNative;
 
 public class TestNativeProfiles
 {
+    [TestCase(true, "Existing", "Debug")]
+    [TestCase(false, "Existing", "RelWithDebInfo")]
     [TestCase(true, "Speed", "RelWithDebInfo")]
     [TestCase(true, "Size", "RelWithDebInfo")]
     [TestCase(true, "Debug", "Debug")]
@@ -16,6 +18,13 @@ public class TestNativeProfiles
     public void SelectsPlayerConfiguration(bool development, string setting, string expected)
     {
         Assert.AreEqual(expected, NativePlayerSettings.Configuration(development, setting));
+    }
+
+    [Test]
+    public void RejectsInvalidProfiles()
+    {
+        Assert.Throws<BuildFailedException>(() => NativePlayerSettings.Configuration(false, "Debug"));
+        Assert.Throws<BuildFailedException>(() => NativePlayerSettings.Configuration(true, "Small"));
     }
 
     [Test]

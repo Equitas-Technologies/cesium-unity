@@ -173,6 +173,7 @@ namespace Build
                         var armConfigureArgs = configureArgs.Concat(new[]
                         {
                             "-DCMAKE_OSX_ARCHITECTURES=arm64",
+                            "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0",
                             "-DCMAKE_INSTALL_PREFIX=" + Path.Combine(Utility.PackageRoot, "Editor", "arm64")
                         });
                         Utility.Run("cmake", armConfigureArgs);
@@ -583,6 +584,8 @@ namespace Build
             {
                 "EditorTests/TestNativeProfiles.cs",
                 "EditorTests/TestNativeProfiles.cs.meta",
+                "Source/Editor/NativePlayerSettings.cs",
+                "Source/Editor/NativePlayerSettings.cs.meta",
                 "Source/Editor/CompileCesiumForUnityNative.cs",
                 "Source/Editor/CompileCesiumForUnityNative.cs.meta",
                 "Source/Editor/BuildCesiumForUnity.cs",

@@ -18,45 +18,6 @@ using UnityEditor.Android;
 
 namespace CesiumForUnity
 {
-    [FilePath("ProjectSettings/CesiumNativeBuild.asset", FilePathAttribute.Location.ProjectFolder)]
-    internal class NativePlayerSettings : ScriptableSingleton<NativePlayerSettings>
-    {
-        internal enum Optimization { Speed, Size }
-        [SerializeField] private Optimization _optimization;
-
-        [SettingsProvider]
-        private static SettingsProvider CreateProvider()
-        {
-            return new SettingsProvider("Project/Cesium Native Player", SettingsScope.Project)
-            {
-                guiHandler = _ =>
-                {
-                    var selected = (Optimization)EditorGUILayout.EnumPopup("Final player", instance._optimization);
-                    if (selected != instance._optimization)
-                    {
-                        instance._optimization = selected;
-                        instance.Save(true);
-                    }
-                }
-            };
-        }
-
-        internal static string Configuration(bool development, string profile)
-        {
-            if (development)
-                return profile == "Debug" ? "Debug" : "RelWithDebInfo";
-            switch (profile)
-            {
-                case null:
-                case "":
-                    return instance._optimization == Optimization.Size ? "MinSizeRel" : "Release";
-                case "Speed": return "Release";
-                case "Size": return "MinSizeRel";
-                default: throw new BuildFailedException("Set CESIUM_NATIVE_PROFILE to Speed or Size for a final player.");
-            }
-        }
-    }
-
     internal struct PlatformToBuild
     {
         public BuildTargetGroup platformGroup;
