@@ -121,6 +121,8 @@ namespace CesiumForUnity
             Texture2D texture2D = new Texture2D(256, 256, TextureFormat.RGBA32, false, false);
             texture2D = new Texture2D(256, 256, TextureFormat.RGBA32, 1, false);
             texture2D.LoadRawTextureData(IntPtr.Zero, 0);
+            CesiumMetalTexture.GetDeviceTexture(TextureFormat.RGBA32);
+            CesiumMetalTexture.Wrap(1, 1, TextureFormat.RGBA32, false, true, IntPtr.Zero, null);
             NativeArray<byte> textureBytes = texture2D.GetRawTextureData<byte>();
 
             unsafe

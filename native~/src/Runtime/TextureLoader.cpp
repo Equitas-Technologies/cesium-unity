@@ -1,6 +1,9 @@
 #include "TextureLoader.h"
 #include "TextureUpload.h"
 #include "UnityLifetime.h"
+#ifdef CESIUM_SHARED_METAL_TEXTURES
+#include "SharedMetalTexture.h"
+#endif
 
 #include <CesiumGltf/Model.h>
 #include <CesiumGltf/Sampler.h>
@@ -89,6 +92,12 @@ TextureLoader::loadTexture(const CesiumImage::ImageAsset& image, bool sRGB) {
   } else {
     textureFormat = getUncompressedPixelFormat(image);
   }
+
+#ifdef CESIUM_SHARED_METAL_TEXTURES
+  auto shared = trySharedMetalTexture(image, textureFormat, sRGB);
+  if (shared != nullptr)
+    return shared;
+#endif
 
   UnityEngine::Texture2D
       result(image.width, image.height, textureFormat, mipCount, !sRGB);
