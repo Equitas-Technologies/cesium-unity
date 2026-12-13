@@ -150,10 +150,11 @@ namespace Build
 
                     if (OperatingSystem.IsMacOS())
                     {
-                        configureArgs = configureArgs.Concat(new[]
-                        {
-                            "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15"
-                        }).ToList();
+                        string? target = Environment.GetEnvironmentVariable("CESIUM_MACOS_DEPLOYMENT_TARGET");
+                        if (string.IsNullOrEmpty(target))
+                            target = null;
+                        else if (!Version.TryParse(target, out var version) || version.Major < 11)
+                            throw new ArgumentException("CESIUM_MACOS_DEPLOYMENT_TARGET must be 11.0 or newer.");
 
                         // On macOS, we must build the native code twice, once for x86_64 and once for arm64.
                         // In theory we can build universal binaries, but some of our third party libraries don't
@@ -162,6 +163,7 @@ namespace Build
                         var x64ConfigureArgs = configureArgs.Concat(new[]
                         {
                             "-DCMAKE_OSX_ARCHITECTURES=x86_64",
+                            "-DCMAKE_OSX_DEPLOYMENT_TARGET=" + (target ?? "10.15"),
                             "-DCMAKE_INSTALL_PREFIX=" + Path.Combine(Utility.PackageRoot, "Editor", "x86_64")
                         });
                         Utility.Run("cmake", x64ConfigureArgs);
@@ -173,7 +175,7 @@ namespace Build
                         var armConfigureArgs = configureArgs.Concat(new[]
                         {
                             "-DCMAKE_OSX_ARCHITECTURES=arm64",
-                            "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0",
+                            "-DCMAKE_OSX_DEPLOYMENT_TARGET=" + (target ?? "11.0"),
                             "-DCMAKE_INSTALL_PREFIX=" + Path.Combine(Utility.PackageRoot, "Editor", "arm64")
                         });
                         Utility.Run("cmake", armConfigureArgs);

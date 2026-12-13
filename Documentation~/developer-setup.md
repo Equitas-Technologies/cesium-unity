@@ -109,20 +109,31 @@ and `./Editor/ConfigureReinterop.cs` .
 
 When you build and run a standalone game (i.e. with File -> Build Settings... or File -> Build and Run in the Unity Editor), Unity will automatically compile Cesium for Unity for the target platform. Then, by hooking into Unity build events, Cesium for Unity will build the corresponding native code for that platform by running CMake on the command-line. This can take a few minutes, and during that time Unity's progress bar will display a message stating the location of the build log file.
 
+For source builds, **Project Settings → Cesium Native Player** selects the
+native player profile. Set `CESIUM_NATIVE_PROFILE=Speed` or
+`CESIUM_NATIVE_PROFILE=Size` to override the project setting in CI. Both use
+optimized code with symbols in Development builds.
+
+With Xcode 27, set `CESIUM_MACOS_DEPLOYMENT_TARGET=11.0` before launching
+Unity or the package builder to build both macOS slices for Big Sur or newer.
+This opts out of Catalina support. For a direct CMake build, pass
+`-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0` to the macOS configure command.
+Intel dependencies for this target use a separate vcpkg triplet.
+
 You can view build progress on Windows using the following PowerShell command:
 
 ```
 cd cesium-unity-samples/Packages/com.cesium.unity
-Get-Content -Path native~/build-Standalone/build.log -Wait
+Get-Content -Path native~/build-Standalone-*/build.log -Wait
 ```
 
-Replace `build-Standalone` with the name of the log file from the progress window.
+For a specific architecture and profile, use the exact build log path in the progress window.
 
 Or on Linux or macOS:
 
 ```
 cd cesium-unity-samples/Packages/com.cesium.unity
-tail -f native~/build-Standalone/build.log
+tail -f native~/build-Standalone-*/build.log
 ```
 
 If the log indicates that CMake cannot be found, make sure it is installed and in your path. Restarting Unity to pick up path changes may help. If all else fails, change `"cmake"` in `CompileCesiumForUnityNative.cs` to the full path of your CMake executable.

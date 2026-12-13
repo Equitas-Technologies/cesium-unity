@@ -673,11 +673,9 @@ jobs:
           "$unity" -batchmode -nographics -projectPath "$project" \
             -executeMethod CesiumForUnity.BuildCesiumForUnity.CompileForEditorAndExit \
             -logFile "$RUNNER_TEMP/UnityEditorBootstrap.log"
-          triplet=native~/vcpkg/triplets/arm64-osx-unity.cmake
-          sed 's/"10.15"/"14.0"/' "$triplet" > native~/vcpkg/triplets/arm64-osx-visionos-ci.cmake
           cmake -S native~ -B native~/build-visionos-editor \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DVCPKG_TRIPLET=arm64-osx-visionos-ci
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
           cmake --build native~/build-visionos-editor --target install --parallel
 
           dotnet run --project Build~ package --unity-executable "$unity" --platform visionOS
