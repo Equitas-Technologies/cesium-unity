@@ -1,5 +1,7 @@
 #include "WorkerCleanup.h"
+
 #include <CesiumNativeTests/SimpleTaskProcessor.h>
+
 #include <thread>
 
 namespace {
@@ -23,7 +25,9 @@ int main() {
     std::thread worker([&] {
       try {
         auto guard = CesiumForUnityNative::guardWorkerData(
-            async, result, [&](const auto& assets) {
+            async,
+            result,
+            [&](const auto& assets) {
               ++calls;
               correct = std::this_thread::get_id() == mainThread &&
                         assets == std::vector<int>{12, 34};

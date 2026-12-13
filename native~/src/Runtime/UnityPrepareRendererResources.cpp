@@ -566,8 +566,7 @@ void loadPrimitive(
     hasNormals = normalView.status() == AccessorViewStatus::Valid &&
                  normalView.size() >= positionView.size();
   }
-  if (!hasNormals &&
-      !primitiveInfo.isUnlit &&
+  if (!hasNormals && !primitiveInfo.isUnlit &&
       primitive.mode == MeshPrimitive::Mode::TRIANGLES) {
     computeFlatNormals = hasNormals = true;
   }
@@ -1293,10 +1292,10 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
   {
     UploadProfile profile{"mesh-apply", meshBytes};
 #endif
-  UnityEngine::Mesh::ApplyAndDisposeWritableMeshData(
-      meshDataArray,
-      meshes,
-      UnityEngine::Rendering::MeshUpdateFlags::Default);
+    UnityEngine::Mesh::ApplyAndDisposeWritableMeshData(
+        meshDataArray,
+        meshes,
+        UnityEngine::Rendering::MeshUpdateFlags::Default);
 #ifdef CESIUM_PROFILE_UPLOADS
   }
 #endif
@@ -1348,12 +1347,14 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
       // Unity Wasm can only access managed code from the main thread.
       return asyncSystem.runInMainThread(
 #endif
-          [asyncSystem, workerResult = std::move(workerResult),
+          [asyncSystem,
+           workerResult = std::move(workerResult),
            objectIds = std::move(objectIds),
            meshes = std::move(meshes)]() mutable {
             ScopeGuard cleanup([&]() {
               asyncSystem.runInMainThread(
-                  [assets = std::move(workerResult.meshDataResult.splatDataArray),
+                  [assets =
+                       std::move(workerResult.meshDataResult.splatDataArray),
                    meshes = std::move(meshes)]() {
                     destroyGsplatAssets(assets);
                     for (int i = 0; i < meshes.Length(); ++i)
@@ -1494,17 +1495,19 @@ UnityPrepareRendererResources::prepareInLoadThread(
             return {std::move(meshes), std::move(assets)};
           })
       .thenInWorkerThread(
-          [asyncSystem, tileLoadResult = std::move(tileLoadResult),
-           options](std::tuple<
-                    UnityEngine::MeshDataArray,
-                    System::Array1<DotNet::Gsplat::GsplatAssetSpark>>&&
-                        result) mutable {
+          [asyncSystem, tileLoadResult = std::move(tileLoadResult), options](
+              std::tuple<
+                  UnityEngine::MeshDataArray,
+                  System::Array1<DotNet::Gsplat::GsplatAssetSpark>>&&
+                  result) mutable {
             MeshDataResult meshDataResult{
                 std::move(std::get<0>(result)),
                 std::move(std::get<1>(result)),
                 {}};
             auto sg = guardWorkerData(
-                asyncSystem, meshDataResult, destroyGsplatAssets);
+                asyncSystem,
+                meshDataResult,
+                destroyGsplatAssets);
 
             populateMeshData(
                 meshDataResult.primitiveInfos,
@@ -2044,7 +2047,8 @@ void* UnityPrepareRendererResources::prepareInMainThread(
       primitiveInfos.end(),
       [](const CesiumPrimitiveInfo& info) { return info.mode != -1; }));
   auto batch = CesiumForUnity::Helpers::CreatePrimitiveBatch(
-      this->_tilesetGameObject, accepted);
+      this->_tilesetGameObject,
+      accepted);
 #ifdef CESIUM_PROFILE_UPLOADS
   profile.label = batch == nullptr ? "tile" : "tile-batch";
 #endif

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <CesiumImage/Ktx2TranscodeTargets.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -51,7 +52,8 @@ template <typename Image> size_t textureUploadSize(const Image& image) {
   const size_t length = image.pixelData.size();
   for (size_t i = 0;; ++i) {
     const uint64_t size = std::max(minimum, (width + block - 1) / block) *
-                          std::max(minimum, (height + block - 1) / block) * bytes;
+                          std::max(minimum, (height + block - 1) / block) *
+                          bytes;
     if (size > INT32_MAX - total)
       return 0;
     if (image.mipPositions.empty())
@@ -88,7 +90,10 @@ bool copyTexture(const Image& image, uint8_t* pixels, size_t capacity) {
     for (const auto& mip : image.mipPositions) {
       if (mip.byteSize > capacity)
         return false;
-      std::memcpy(pixels, image.pixelData.data() + mip.byteOffset, mip.byteSize);
+      std::memcpy(
+          pixels,
+          image.pixelData.data() + mip.byteOffset,
+          mip.byteSize);
       pixels += mip.byteSize;
       capacity -= mip.byteSize;
     }

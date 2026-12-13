@@ -1,6 +1,7 @@
 #pragma once
 
 #include <CesiumImage/ImageAsset.h>
+
 #include <DotNet/UnityEngine/Texture2D.h>
 #include <DotNet/UnityEngine/TextureFormat.h>
 

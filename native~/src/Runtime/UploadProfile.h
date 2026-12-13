@@ -10,7 +10,8 @@ struct UploadProfile {
   size_t bytes = 0;
   Clock::time_point start = Clock::now();
   ~UploadProfile() {
-    double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    double ms =
+        std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     std::fprintf(stderr, "CesiumUpload,%s,%zu,%.6f\n", label, bytes, ms);
   }
 };

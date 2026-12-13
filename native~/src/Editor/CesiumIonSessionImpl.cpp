@@ -179,7 +179,8 @@ void CesiumIonSessionImpl::Connect(
                 ionServerUrl);
 
   std::move(futureApiUrl)
-      .thenInMainThread([generation, ionServerUrl,
+      .thenInMainThread([generation,
+                         ionServerUrl,
                          server,
                          session,
                          pThis,
@@ -335,7 +336,8 @@ void CesiumIonSessionImpl::Resume(
 
   // Verify that the connection actually works.
   this->ensureAppDataLoaded(session)
-      .thenInMainThread([pThis, generation,
+      .thenInMainThread([pThis,
+                         generation,
                          session,
                          userAccessToken,
                          refreshToken,
@@ -344,8 +346,7 @@ void CesiumIonSessionImpl::Resume(
         CesiumAsync::Promise<void> promise = asyncSystem.createPromise<void>();
 
         if (generation != pThis->_generation || session == nullptr ||
-            !loadedAppData ||
-            !pThis->_appData.has_value()) {
+            !loadedAppData || !pThis->_appData.has_value()) {
           promise.reject(std::runtime_error(
               "Failed to obtain _appData, can't resume connection"));
           return promise.getFuture();
@@ -937,16 +938,17 @@ CesiumAsync::Future<bool> CesiumIonSessionImpl::ensureAppDataLoaded(
 
             return promise.getFuture();
           })
-      .catchInMainThread([pThis, generation, session, asyncSystem = this->_asyncSystem](
-                             std::exception&& e) {
-        if (generation != pThis->_generation)
-          return asyncSystem.createResolvedFuture(false);
-        UnityEngine::Debug::LogError(System::String(fmt::format(
-            "Exception while loading Cesium ion app data: {}",
-            e.what())));
+      .catchInMainThread(
+          [pThis, generation, session, asyncSystem = this->_asyncSystem](
+              std::exception&& e) {
+            if (generation != pThis->_generation)
+              return asyncSystem.createResolvedFuture(false);
+            UnityEngine::Debug::LogError(System::String(fmt::format(
+                "Exception while loading Cesium ion app data: {}",
+                e.what())));
 
-        return asyncSystem.createResolvedFuture(false);
-      });
+            return asyncSystem.createResolvedFuture(false);
+          });
 }
 
 } // namespace CesiumForUnityNative

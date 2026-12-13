@@ -1,4 +1,5 @@
 #include "TextureUpload.h"
+
 #include <vector>
 
 using namespace CesiumForUnityNative;
@@ -17,7 +18,8 @@ int main() {
   Image image;
   uint8_t dst[20]{};
   image.pixelData.resize(16, 7);
-  if (!copyTexture(image, dst, 16) || dst[15] != 7 || copyTexture(image, dst, 15))
+  if (!copyTexture(image, dst, 16) || dst[15] != 7 ||
+      copyTexture(image, dst, 15))
     return 1;
   image.pixelData.resize(20, 8);
   if (textureUploadSize(image))
@@ -26,8 +28,12 @@ int main() {
   if (!copyTexture(image, dst, 20) || dst[15] != 8 || dst[16] != 7 ||
       copyTexture(image, dst, 19))
     return 3;
-  for (auto bad : std::vector<Image::Level>{{SIZE_MAX, 4}, {0, SIZE_MAX},
-                                            {1, 4}, {0, 3}, {17, 4}}) {
+  for (auto bad : std::vector<Image::Level>{
+           {SIZE_MAX, 4},
+           {0, SIZE_MAX},
+           {1, 4},
+           {0, 3},
+           {17, 4}}) {
     image.mipPositions[1] = bad;
     if (copyTexture(image, dst, 20))
       return 4;

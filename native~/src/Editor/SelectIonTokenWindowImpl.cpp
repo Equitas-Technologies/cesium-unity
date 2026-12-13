@@ -76,8 +76,13 @@ SelectIonTokenWindowImpl::SelectTokenIfNecessary(
 
   return session.NativeImplementation()
       .getProjectDefaultTokenDetails(session)
-      .thenInMainThread([server, session, generation = session.NativeImplementation().generation()](const CesiumIonClient::Token& token) {
-        if (session == nullptr || generation != session.NativeImplementation().generation())
+      .thenInMainThread([server,
+                         session,
+                         generation =
+                             session.NativeImplementation().generation()](
+                            const CesiumIonClient::Token& token) {
+        if (session == nullptr ||
+            generation != session.NativeImplementation().generation())
           return getAsyncSystem().createResolvedFuture(PendingToken::Result{});
         if (token.token.empty() &&
             session.NativeImplementation().IsAuthenticationRequired(session)) {
@@ -114,7 +119,8 @@ SelectIonTokenWindowImpl::SelectAndAuthorizeToken(
       return nullptr;
     auto& impl = session.NativeImplementation();
     const auto& connection = impl.getConnection();
-    return generation == impl.generation() && connection ? &*connection : nullptr;
+    return generation == impl.generation() && connection ? &*connection
+                                                         : nullptr;
   };
   return SelectTokenIfNecessary(server)
       .thenInMainThread([current, session, assetIDs](const Result& selected) {
@@ -122,7 +128,11 @@ SelectIonTokenWindowImpl::SelectAndAuthorizeToken(
           return getAsyncSystem().createResolvedFuture(Result(selected));
         if (current())
           session.NativeImplementation().invalidateProjectDefaultTokenDetails();
-        return authorizeToken(getAsyncSystem(), current, selected->id, assetIDs);
+        return authorizeToken(
+            getAsyncSystem(),
+            current,
+            selected->id,
+            assetIDs);
       })
       .catchInMainThread([current, session](std::exception&& error) -> Result {
         if (current()) {
@@ -276,29 +286,35 @@ void selectToken(
     if (auto token = pending.lock()) {
       token->resolve({});
       if (window != nullptr) {
-        if (session != nullptr && session.NativeImplementation().generation() == generation)
-          UnityEngine::Debug::LogError(System::String(std::string("Token selection failed. Please retry. ") + error.what()));
+        if (session != nullptr &&
+            session.NativeImplementation().generation() == generation)
+          UnityEngine::Debug::LogError(System::String(
+              std::string("Token selection failed. Please retry. ") +
+              error.what()));
         window.Close();
       }
     }
   };
   try {
-    start(session).thenInMainThread(
-        [window, server, session, generation, pending](
-            CesiumIonClient::Response<CesiumIonClient::Token>&& response) {
-          auto token = pending.lock();
-          if (!token)
-            return;
-          if (window == nullptr || server == nullptr || getServer(window) != server ||
-              session == nullptr || generation != session.NativeImplementation().generation()) {
-            token->resolve({});
-          } else {
-            updateDefaultToken(server, response);
-            token->resolve(std::move(response.value));
-          }
-          if (window != nullptr)
-            window.Close();
-        }).catchInMainThread(fail);
+    start(session)
+        .thenInMainThread(
+            [window, server, session, generation, pending](
+                CesiumIonClient::Response<CesiumIonClient::Token>&& response) {
+              auto token = pending.lock();
+              if (!token)
+                return;
+              if (window == nullptr || server == nullptr ||
+                  getServer(window) != server || session == nullptr ||
+                  generation != session.NativeImplementation().generation()) {
+                token->resolve({});
+              } else {
+                updateDefaultToken(server, response);
+                token->resolve(std::move(response.value));
+              }
+              if (window != nullptr)
+                window.Close();
+            })
+        .catchInMainThread(fail);
   } catch (const std::exception& error) {
     fail(std::runtime_error(error.what()));
   }
@@ -311,8 +327,13 @@ void SelectIonTokenWindowImpl::CreateToken(
     auto name = window.createdTokenName().ToStlString();
     const auto& connection = session.NativeImplementation().getConnection();
     if (!connection || name.empty())
-      throw std::runtime_error("Creating a token requires a connection and a name.");
-    return connection->createToken(name, {"assets:read"}, std::vector<int64_t>{1}, std::nullopt);
+      throw std::runtime_error(
+          "Creating a token requires a connection and a name.");
+    return connection->createToken(
+        name,
+        {"assets:read"},
+        std::vector<int64_t>{1},
+        std::nullopt);
   });
 }
 
@@ -322,7 +343,10 @@ void SelectIonTokenWindowImpl::UseExistingToken(
     const auto& token = _tokens.at(window.selectedExistingTokenIndex());
     return getAsyncSystem().createResolvedFuture(
         CesiumIonClient::Response<CesiumIonClient::Token>(
-            CesiumIonClient::Token(*token), 200, "", ""));
+            CesiumIonClient::Token(*token),
+            200,
+            "",
+            ""));
   });
 }
 

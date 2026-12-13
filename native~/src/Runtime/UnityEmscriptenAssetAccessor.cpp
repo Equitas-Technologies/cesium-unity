@@ -4,7 +4,6 @@
 
 #include "Cesium.h"
 #include "WebRequest.h"
-#include <cstring>
 
 #include <CesiumAsync/AsyncSystem.h>
 #include <CesiumAsync/IAssetResponse.h>
@@ -14,6 +13,7 @@
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cstring>
 
 using namespace CesiumAsync;
 using namespace CesiumUtility;

@@ -1,4 +1,5 @@
 #include "SharedMetalTexture.h"
+
 #include "TextureUpload.h"
 
 #include <DotNet/CesiumForUnity/CesiumMetalTexture.h>
@@ -29,10 +30,12 @@ UnityEngine::Texture2D trySharedMetalTexture(
   size_t block = 1, bytes = 4;
   switch (format) {
   case Format::RGBA32:
-    pixelFormat = sRGB ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm;
+    pixelFormat =
+        sRGB ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm;
     break;
   case Format::ASTC_4x4:
-    pixelFormat = sRGB ? MTLPixelFormatASTC_4x4_sRGB : MTLPixelFormatASTC_4x4_LDR;
+    pixelFormat =
+        sRGB ? MTLPixelFormatASTC_4x4_sRGB : MTLPixelFormatASTC_4x4_LDR;
     block = 4;
     bytes = 16;
     break;
@@ -41,17 +44,18 @@ UnityEngine::Texture2D trySharedMetalTexture(
   }
 
   @autoreleasepool {
-    id<MTLTexture> reference = (__bridge id<MTLTexture>)Bridge::GetDeviceTexture(format);
+    id<MTLTexture> reference =
+        (__bridge id<MTLTexture>)Bridge::GetDeviceTexture(format);
     id<MTLDevice> device = reference.device;
     if (!device || !device.hasUnifiedMemory ||
         (block == 4 && ![device supportsFamily:MTLGPUFamilyApple2]))
       return nullptr;
 
-    auto* descriptor = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:pixelFormat
-                                    width:image.width
-                                   height:image.height
-                                mipmapped:levels > 1];
+    auto* descriptor =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pixelFormat
+                                                           width:image.width
+                                                          height:image.height
+                                                       mipmapped:levels > 1];
     descriptor.storageMode = MTLStorageModeShared;
     descriptor.usage = MTLTextureUsageShaderRead;
     id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
@@ -61,9 +65,8 @@ UnityEngine::Texture2D trySharedMetalTexture(
     for (size_t level = 0; level < levels; ++level) {
       const size_t width = std::max(1, image.width >> level);
       const size_t height = std::max(1, image.height >> level);
-      const size_t offset = image.mipPositions.empty()
-                                ? 0
-                                : image.mipPositions[level].byteOffset;
+      const size_t offset =
+          image.mipPositions.empty() ? 0 : image.mipPositions[level].byteOffset;
       [texture replaceRegion:MTLRegionMake2D(0, 0, width, height)
                  mipmapLevel:level
                    withBytes:image.pixelData.data() + offset
@@ -72,7 +75,11 @@ UnityEngine::Texture2D trySharedMetalTexture(
 
     // ARC holds the texture in the callback until the managed fence passes.
     return Bridge::Wrap(
-        image.width, image.height, format, levels > 1, !sRGB,
+        image.width,
+        image.height,
+        format,
+        levels > 1,
+        !sRGB,
         (__bridge void*)texture,
         System::Action([texture]() mutable { texture = nil; }));
   }

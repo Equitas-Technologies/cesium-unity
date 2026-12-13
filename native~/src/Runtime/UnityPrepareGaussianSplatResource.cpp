@@ -408,7 +408,6 @@ bool populateGsplatAsset(
 
   const int32_t numShBands = countShBandsOnPrimitive(meshPrimitive);
 
-
   // We need to get:
   // - Color as a uint32
   // - PosXYZ as three shorts

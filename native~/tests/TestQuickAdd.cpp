@@ -1,4 +1,5 @@
 #include "QuickAdd.h"
+
 #include <stdexcept>
 
 using namespace CesiumForUnityNative;

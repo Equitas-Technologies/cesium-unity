@@ -12,10 +12,8 @@ auto guardWorkerData(
     Result& result,
     Destroy destroy) {
   return CesiumUtility::ScopeGuard([&async, &result, destroy]() {
-    async.runInMainThread(
-        [assets = std::move(result.splatDataArray), destroy]() {
-          destroy(assets);
-        });
+    async.runInMainThread([assets = std::move(result.splatDataArray),
+                           destroy]() { destroy(assets); });
     result.meshDataArray.Dispose();
   });
 }

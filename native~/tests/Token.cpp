@@ -1,5 +1,6 @@
-#include "PendingToken.h"
 #include "AuthorizeToken.h"
+#include "PendingToken.h"
+
 #include <CesiumNativeTests/SimpleTaskProcessor.h>
 
 using namespace CesiumAsync;
@@ -15,7 +16,8 @@ struct FakeIon {
 
   auto token(const std::string&) {
     ++reads;
-    return async.createResolvedFuture(Response<Token>(Token(fresh), 200, "", ""));
+    return async.createResolvedFuture(
+        Response<Token>(Token(fresh), 200, "", ""));
   }
 
   auto modifyToken(
@@ -59,8 +61,10 @@ int main() {
     service.reject = test == 2;
     bool current = true;
     auto operation = authorizeToken(
-        service.async, [&]() { return current ? &service : nullptr; },
-        "token", {7, 9, 9});
+        service.async,
+        [&]() { return current ? &service : nullptr; },
+        "token",
+        {7, 9, 9});
     if (test == 3)
       current = false;
     service.async.dispatchMainThreadTasks();
@@ -78,7 +82,8 @@ int main() {
       if (test == 3 && (result || service.writes))
         return 5;
     } catch (const std::exception& e) {
-      if (test != 2 || std::string(e.what()).find("denied") == std::string::npos)
+      if (test != 2 ||
+          std::string(e.what()).find("denied") == std::string::npos)
         return 6;
     }
   }

@@ -107,7 +107,8 @@ void CesiumEditorWindowImpl::AddAssetFromIon(
                   [overlayID](
                       CesiumIonClient::Response<CesiumIonClient::Asset>&&
                           overlayResponse) {
-                    if (!overlayResponse.value && overlayResponse.httpStatusCode != 404)
+                    if (!overlayResponse.value &&
+                        overlayResponse.httpStatusCode != 404)
                       throw std::runtime_error(overlayResponse.errorMessage);
                     return overlayResponse.value.has_value()
                                ? int64_t(-1)
@@ -160,7 +161,8 @@ void CesiumEditorWindowImpl::AddAssetFromIon(
       .catchInMainThread([active](std::exception&& e) {
         if (active())
           UnityEngine::Debug::LogWarning(System::String(
-              std::string("Quick Add did not complete. Please retry. ") + e.what()));
+              std::string("Quick Add did not complete. Please retry. ") +
+              e.what()));
       });
 }
 
