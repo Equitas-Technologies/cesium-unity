@@ -11,6 +11,7 @@ project(CesiumForUnityNative
 # to prefer Release instead. vcpkg Release builds DO have debug symbols, just like
 # RelWithDebInfo.
 SET(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO "RelWithDebInfo;Release;")
+set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL "MinSizeRel;Release;")
 
 # When building for the Editor, both Runtime and Editor assemblies are
 # written to the Editor directory so that Unity won't load them in
@@ -252,6 +253,46 @@ target_compile_definitions(
     TIDY_STATIC
     SWL_VARIANT_NO_CONSTEXPR_EMPLACE
 )
+
+if(NOT EDITOR)
+  # Static players are linked by Unity. Only opt into bitcode archives when
+  # the downstream linker and archive tools have also been verified.
+  get_target_property(plugin_type CesiumForUnityNative TYPE)
+  option(CESIUM_STATIC_PLAYER_IPO "Unity's final linker accepts IPO archives" OFF)
+  if(plugin_type STREQUAL "SHARED_LIBRARY" OR CESIUM_STATIC_PLAYER_IPO)
+    include(CheckIPOSupported)
+    check_ipo_supported(RESULT has_ipo OUTPUT ipo_error LANGUAGES CXX)
+    if(has_ipo)
+      set_target_properties(CesiumForUnityNative PROPERTIES
+        INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
+        INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL TRUE)
+    else()
+      message(STATUS "Skipping player IPO: ${ipo_error}")
+    endif()
+  endif()
+
+  set(final "$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>")
+  if(MSVC)
+    target_compile_options(CesiumForUnityNative PRIVATE "$<${final}:/Gy;/Gw>")
+    target_link_options(CesiumForUnityNative PRIVATE "$<${final}:/OPT:REF;/OPT:ICF>")
+    install(FILES $<TARGET_PDB_FILE:CesiumForUnityNative> DESTINATION symbols
+            CONFIGURATIONS RelWithDebInfo Debug OPTIONAL)
+  elseif(APPLE)
+    target_link_options(CesiumForUnityNative PRIVATE "$<${final}:-Wl,-dead_strip>")
+    if(plugin_type STREQUAL "SHARED_LIBRARY")
+      add_custom_command(TARGET CesiumForUnityNative POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" "-Dprofile=$<CONFIG>"
+                "-Dplugin=$<TARGET_FILE:CesiumForUnityNative>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/ApplePlayerSymbols.cmake"
+        VERBATIM)
+    endif()
+  elseif(NOT CESIUM_TARGET_WASM)
+    target_compile_options(CesiumForUnityNative PRIVATE
+      "$<${final}:-ffunction-sections;-fdata-sections>")
+    target_link_options(CesiumForUnityNative PRIVATE "$<${final}:-Wl,--gc-sections>"
+      "$<$<CONFIG:MinSizeRel>:-Wl,-s>")
+  endif()
+endif()
 
 install(FILES $<TARGET_FILE:CesiumForUnityNative> DESTINATION ".")
 
