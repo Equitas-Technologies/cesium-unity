@@ -631,6 +631,8 @@ namespace CesiumForUnity
             renderer.tileInfo = info;
 
             CesiumObjectPool<Mesh> meshPool = CesiumObjectPools.MeshPool;
+            Material pooledMaterial = CesiumMaterialPool.GetTilesetMaterial(meshRenderer.sharedMaterial, false);
+            CesiumMaterialPool.Release(pooledMaterial);
             Mesh pooledMesh = meshPool.Get();
             meshPool.Release(pooledMesh);
 

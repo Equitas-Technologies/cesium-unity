@@ -34,6 +34,7 @@
 #include <DotNet/CesiumForUnity/CesiumFeatureIdSet.h>
 #include <DotNet/CesiumForUnity/CesiumGeoreference.h>
 #include <DotNet/CesiumForUnity/CesiumGlobeAnchor.h>
+#include <DotNet/CesiumForUnity/CesiumMaterialPool.h>
 #include <DotNet/CesiumForUnity/CesiumMetadata.h>
 #include <DotNet/CesiumForUnity/CesiumModelMetadata.h>
 #include <DotNet/CesiumForUnity/CesiumObjectPool1.h>
@@ -2255,25 +2256,13 @@ void* UnityPrepareRendererResources::prepareInMainThread(
         const Material* pMaterial =
             Model::getSafe(&gltf.materials, primitive.material);
 
-        UnityEngine::Material opaqueMaterial =
-            tilesetComponent.opaqueMaterial();
-
-        if (opaqueMaterial == nullptr) {
-          if (primitiveInfo.isUnlit) {
-            opaqueMaterial =
-                UnityEngine::Resources::Load<UnityEngine::Material>(
-                    System::String("CesiumUnlitTilesetMaterial"));
-          } else {
-            opaqueMaterial =
-                UnityEngine::Resources::Load<UnityEngine::Material>(
-                    System::String("CesiumDefaultTilesetMaterial"));
-          }
-        }
-
+        // Pooled, so streaming tiles in and out doesn't create and destroy a
+        // material per primitive. The pool also caches the default templates.
         UnityEngine::Material material =
-            UnityEngine::Object::Instantiate(opaqueMaterial);
-        material.hideFlags(UnityEngine::HideFlags::HideAndDontSave);
-        meshRenderer.material(material);
+            CesiumForUnity::CesiumMaterialPool::GetTilesetMaterial(
+                tilesetComponent.opaqueMaterial(),
+                primitiveInfo.isUnlit);
+        meshRenderer.sharedMaterial(material);
         if (pMaterial) {
           setGltfMaterialParameterValues(
               gltf,
@@ -2432,7 +2421,7 @@ void freePrimitiveGameObject(
       }
     }
 
-    UnityLifetime::Destroy(material);
+    CesiumForUnity::CesiumMaterialPool::Release(material);
   }
 
   UnityEngine::MeshFilter meshFilter =
