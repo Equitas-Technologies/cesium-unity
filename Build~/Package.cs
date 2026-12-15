@@ -602,6 +602,13 @@ namespace Build
                 "Source/Runtime/ConfigureReinterop.cs.meta",
                 "Source/csc.rsp",
                 "Source/csc.rsp.meta",
+                // Released packages carry the generated wrappers instead of the analyzer.
+                "Source/Reinterop.dll",
+                "Source/Reinterop.dll.meta",
+                "Source/Reinterop.pdb",
+                "Source/Reinterop.pdb.meta",
+                "Source/Reinterop.deps.json",
+                "Source/Reinterop.deps.json.meta",
                 "Source/gsplat-unity/.git",
                 "Source/gsplat-unity/.gitignore"
             };

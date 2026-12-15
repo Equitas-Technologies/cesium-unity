@@ -43,10 +43,10 @@ Be sure to also clone the submodules. If you forgot the `--recurse-submodules` o
 
 The Reinterop Roslyn analyzer generates C# wrappers and records which members the C++ bridge needs. After script compilation, Unity invokes the [standalone native generator](../ReinteropGenerate~/README.md) on the compiled assembly and its references. It checks the ABI before publishing the C++ bindings.
 
-To build Reinterop and publish it to Cesium for Unity's directory, run the following from the `Packages/com.cesium.unity` directory:
+To build Reinterop and publish it next to `CesiumForUnity.asmdef`, run the following from the `Packages/com.cesium.unity` directory. Unity runs the analyzer only on `CesiumForUnity` and the assemblies that reference it, not on every assembly in the project:
 
 ```
-dotnet publish Reinterop~ -o .
+dotnet publish Reinterop~ -o Source
 ```
 
 This should be repeated if you modify Reinterop, or if you pull new changes that modify it.
@@ -54,7 +54,7 @@ This should be repeated if you modify Reinterop, or if you pull new changes that
 For more details, see the [Reinterop README](../Reinterop~/README.md).
 
 > [!IMPORTANT] 
-> A common mistake is to open Unity before doing this step, which will cause Unity to delete `Reinterop.dll.meta` file because the `Reinterop.dll` file does not yet exist. Then, even after you publish `Reinterop.dll`, the `Reinterop.dll.meta` that Unity creates will be missing important information, and you'll get errors when Unity attemps to compile Cesium for Unity. If this happens to you, executing `git restore Reinterop.dll.meta` should fix it.
+> A common mistake is to open Unity before doing this step, which will cause Unity to delete the `Source/Reinterop.dll.meta` file because the `Reinterop.dll` file does not yet exist. Then, even after you publish `Reinterop.dll`, the `Reinterop.dll.meta` that Unity creates will be missing important information, and you'll get errors when Unity attemps to compile Cesium for Unity. If this happens to you, executing `git restore Source/Reinterop.dll.meta` should fix it. Checkouts from before the analyzer moved may still have `Reinterop.dll`, `Reinterop.pdb` and `Reinterop.deps.json` at the package root. Delete them, or Unity imports that copy as a plug-in for every assembly.
 
 ## Build for the Editor
 
@@ -141,7 +141,7 @@ mkdir -p c:\cesium\CesiumForUnityBuildProject\Packages
 cd c:\cesium\CesiumForUnityBuildProject\Packages
 git clone --recurse-submodules git@github.com:CesiumGS/cesium-unity.git com.cesium.unity
 cd com.cesium.unity
-dotnet publish Reinterop~ -o .
+dotnet publish Reinterop~ -o Source
 dotnet run --project Build~
 ```
 

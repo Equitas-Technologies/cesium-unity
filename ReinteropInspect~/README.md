@@ -9,7 +9,7 @@ The [native generator](../ReinteropGenerate~/README.md) uses the selection metad
 Publish the analyzer from the repository root and let Unity recompile the scripts. Run the second command from the consuming project with the path to this inspector, or replace the example paths with absolute paths.
 
 ```sh
-dotnet publish Reinterop~ -c Release -o .
+dotnet publish Reinterop~ -c Release -o Source
 dotnet run --project ReinteropInspect~ -c Release -- \
   Library/ScriptAssemblies/CesiumForUnity.dll \
   --native Packages/com.cesium.unity/native~/generated-Editor > bridge.json
