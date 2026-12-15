@@ -29,7 +29,7 @@ public:
       const DotNet::CesiumForUnity::NativeDownloadHandler& handler)
       : _statusCode(uint16_t(request.responseCode())),
         _contentType(),
-        _data(std::move(handler.NativeImplementation().getData())) {
+        _data(takeReceivedData(handler)) {
     DotNet::System::Collections::Generic::
         Dictionary2<DotNet::System::String, DotNet::System::String>
             responseHeaders = request.GetResponseHeaders();
@@ -61,6 +61,15 @@ public:
   }
 
 private:
+  // Copies the download out of the handler's pooled NativeArray, which goes
+  // back to the pool. Runs on the main thread when the request completes.
+  static std::vector<std::byte>
+  takeReceivedData(const DotNet::CesiumForUnity::NativeDownloadHandler& handler) {
+    std::vector<std::byte> data(size_t(handler.receivedLength()));
+    handler.CopyReceivedData(data.data(), int64_t(data.size()));
+    return data;
+  }
+
   uint16_t _statusCode;
   std::string _contentType;
   CesiumAsync::HttpHeaders _headers;

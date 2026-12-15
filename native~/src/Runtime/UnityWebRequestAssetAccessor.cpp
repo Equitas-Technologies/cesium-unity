@@ -82,7 +82,12 @@ void UnityAssetRequest::start() {
           const UnityEngine::AsyncOperation& operation) mutable {
         // Disposing the delegate can destroy its captures immediately.
         // Keep the handler alive independently until the response is copied.
-        ScopeGuard disposeHandler{[handler]() { handler.Dispose(); }};
+        ScopeGuard disposeHandler{[handler]() {
+          // The pooled NativeArray is persistent, so return it even when the
+          // request failed or was canceled.
+          handler.ReleaseBuffer();
+          handler.Dispose();
+        }};
 
         State expected = State::Pending;
         if (thiz->_state.compare_exchange_strong(expected, State::Completed)) {

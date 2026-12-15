@@ -240,6 +240,10 @@ namespace CesiumForUnity
             }
 
             request.downloadHandler = new NativeDownloadHandler();
+            NativeDownloadHandler downloadHandler = new NativeDownloadHandler();
+            long receivedLength = downloadHandler.receivedLength;
+            downloadHandler.CopyReceivedData(IntPtr.Zero, receivedLength);
+            downloadHandler.ReleaseBuffer();
             request.SetRequestHeader("name", "value");
             request.GetResponseHeader("name");
             Dictionary<string, string>.Enumerator enumerator = request.GetResponseHeaders().GetEnumerator();
