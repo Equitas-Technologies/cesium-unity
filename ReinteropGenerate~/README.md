@@ -1,6 +1,6 @@
 # Generate native Reinterop bindings
 
-In source checkouts, Unity runs this tool after Editor script reloads that change bridge inputs. During play, it defers the check until returning to Edit Mode. The session cache tracks the compiled assembly contents, reference and generator file paths, sizes and modification times, and the last successful publication. Explicit Editor builds always run generation.
+In source checkouts, Unity runs this tool after Editor script reloads that change bridge inputs. Unity builds the tool into `ReinteropGenerate~/bin/editor` and starts it with `dotnet exec`. It rebuilds only when the generator sources, `global.json` or the `dotnet` host change. During play, it defers the check until returning to Edit Mode. The session cache tracks the compiled assembly contents, reference and generator file paths, sizes and modification times, and the last successful publication. Explicit Editor builds always run generation.
 
 Each player build runs generation before computing its native build key. Unity passes the generation digest to CMake for every architecture. If another project replaces the bindings before configuration, retry the Unity player build once publication has finished. Released packages contain the managed wrappers and compiled plug-ins. They require no generator.
 

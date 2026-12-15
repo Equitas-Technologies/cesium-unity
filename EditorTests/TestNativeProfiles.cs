@@ -186,6 +186,28 @@ public class TestNativeProfiles
         finally { Directory.Delete(root, true); }
     }
 
+    [Test]
+    public void GeneratorIsBuiltOnceAndReused()
+    {
+        string package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(Builder).Assembly).resolvedPath;
+        if (!Directory.Exists(Path.Combine(package, "ReinteropGenerate~")))
+            Assert.Ignore("Released packages have no generator project.");
+        string dotnet = Builder.FindDotnet();
+        string stamp = Path.Combine(package, "ReinteropGenerate~", "bin", "editor", "build.stamp");
+        if (File.Exists(stamp))
+            File.Delete(stamp);
+
+        string dll = Builder.EnsureGeneratorBuilt(package, dotnet);
+        Assert.IsTrue(File.Exists(dll));
+        Assert.IsTrue(File.Exists(stamp));
+        DateTime built = File.GetLastWriteTimeUtc(stamp);
+
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        Assert.AreEqual(dll, Builder.EnsureGeneratorBuilt(package, dotnet));
+        Assert.Less(timer.ElapsedMilliseconds, 500, "An unchanged generator should not be rebuilt.");
+        Assert.AreEqual(built, File.GetLastWriteTimeUtc(stamp));
+    }
+
     [UnityTest]
     public IEnumerator DefersReloadUntilEditMode()
     {

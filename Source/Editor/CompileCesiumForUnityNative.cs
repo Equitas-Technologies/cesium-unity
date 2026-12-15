@@ -273,17 +273,77 @@ namespace CesiumForUnity
             Add(input);
             hash.AppendData(File.ReadAllBytes(input));
             // Avoid reading every framework DLL on each game script reload.
-            var generatorFiles = new[] { "Reinterop~", "ReinteropGenerate~" }
+            AddFileStamps(hash, references.Concat(GeneratorSources(package)));
+            return BitConverter.ToString(hash.GetHashAndReset());
+        }
+
+        private static IEnumerable<string> GeneratorSources(string package)
+        {
+            return new[] { "Reinterop~", "ReinteropGenerate~" }
                 .SelectMany(dir => Directory.EnumerateFiles(Path.Combine(package, dir)))
                 .Where(path => path.EndsWith(".cs", StringComparison.Ordinal) || path.EndsWith(".csproj", StringComparison.Ordinal));
-            foreach (string path in references.Concat(generatorFiles).OrderBy(p => p, StringComparer.Ordinal))
+        }
+
+        private static void AddFileStamps(IncrementalHash hash, IEnumerable<string> paths)
+        {
+            foreach (string path in paths.OrderBy(p => p, StringComparer.Ordinal))
             {
                 var info = new FileInfo(path);
-                Add(path);
-                Add(info.Length.ToString());
-                Add(info.LastWriteTimeUtc.Ticks.ToString());
+                foreach (string value in new[] { path, info.Length.ToString(), info.LastWriteTimeUtc.Ticks.ToString() })
+                    hash.AppendData(Encoding.UTF8.GetBytes(value + "\0"));
             }
-            return BitConverter.ToString(hash.GetHashAndReset());
+        }
+
+        internal static string FindDotnet()
+        {
+            string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
+            string root = Environment.GetEnvironmentVariable("DOTNET_ROOT");
+            if (String.IsNullOrEmpty(dotnet) && !String.IsNullOrEmpty(root))
+                dotnet = Path.Combine(root, Application.platform == RuntimePlatform.WindowsEditor ? "dotnet.exe" : "dotnet");
+            if (String.IsNullOrEmpty(dotnet))
+                dotnet = Application.platform == RuntimePlatform.OSXEditor && File.Exists("/usr/local/share/dotnet/dotnet")
+                    ? "/usr/local/share/dotnet/dotnet" : "dotnet";
+            return dotnet;
+        }
+
+        // Builds the generator only when its sources, the SDK pin or the dotnet
+        // host change, so each script reload runs the compiled tool with
+        // `dotnet exec` instead of paying for `dotnet run`'s build check.
+        internal static string EnsureGeneratorBuilt(string package, string dotnet)
+        {
+            string output = Path.Combine(package, "ReinteropGenerate~", "bin", "editor");
+            string dll = Path.Combine(output, "ReinteropGenerate.dll");
+            string stampPath = Path.Combine(output, "build.stamp");
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            hash.AppendData(Encoding.UTF8.GetBytes(dotnet + "\0"));
+            string pin = Path.Combine(package, "global.json");
+            AddFileStamps(hash, GeneratorSources(package).Concat(File.Exists(pin) ? new[] { pin } : new string[0]));
+            string stamp = BitConverter.ToString(hash.GetHashAndReset());
+            if (File.Exists(dll) && File.Exists(stampPath) && File.ReadAllText(stampPath) == stamp)
+                return dll;
+
+            File.Delete(stampPath);
+            var start = new ProcessStartInfo(dotnet)
+            {
+                WorkingDirectory = package,
+                Arguments = $"build ReinteropGenerate~ --configuration Release --nologo --verbosity quiet --output \"{output}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true,
+                RedirectStandardOutput = true
+            };
+            using (Process process = Process.Start(start))
+            {
+                var errors = process.StandardError.ReadToEndAsync();
+                string messages = process.StandardOutput.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode != 0)
+                    throw new BuildFailedException("Building ReinteropGenerate failed" + Environment.NewLine + messages + errors.GetAwaiter().GetResult());
+            }
+            if (!File.Exists(dll))
+                throw new BuildFailedException("Missing built generator " + dll);
+            File.WriteAllText(stampPath, stamp);
+            return dll;
         }
 
         private static string GenerateBindings(LibraryToBuild player, bool allowCached = false)
@@ -334,17 +394,12 @@ namespace CesiumForUnity
             try
             {
                 File.WriteAllLines(refs, references);
-                string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
-                string root = Environment.GetEnvironmentVariable("DOTNET_ROOT");
-                if (String.IsNullOrEmpty(dotnet) && !String.IsNullOrEmpty(root))
-                    dotnet = Path.Combine(root, Application.platform == RuntimePlatform.WindowsEditor ? "dotnet.exe" : "dotnet");
-                if (String.IsNullOrEmpty(dotnet))
-                    dotnet = Application.platform == RuntimePlatform.OSXEditor && File.Exists("/usr/local/share/dotnet/dotnet")
-                        ? "/usr/local/share/dotnet/dotnet" : "dotnet";
+                string dotnet = FindDotnet();
+                string generator = EnsureGeneratorBuilt(package, dotnet);
                 var start = new ProcessStartInfo(dotnet)
                 {
                     WorkingDirectory = package,
-                    Arguments = $"run --project ReinteropGenerate~ --configuration Release --no-launch-profile -- \"{input}\" --references \"{refs}\" --output \"{output}\"",
+                    Arguments = $"exec \"{generator}\" \"{input}\" --references \"{refs}\" --output \"{output}\"",
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardError = true,
