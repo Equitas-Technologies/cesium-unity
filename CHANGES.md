@@ -1,5 +1,11 @@
 # Change Log {#changes}
 
+## ? - ?
+
+##### Breaking Changes :mega:
+
+- Player builds for macOS now require macOS 11+ on Intel as well as Apple silicon. Previously, Intel players supported macOS 10.15+. Xcode 27 can no longer build for macOS 10.15.
+
 ## v1.27.0 - 2026-12-01
 
 ##### Additions :tada:

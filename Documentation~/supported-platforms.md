@@ -22,7 +22,7 @@ Cesium for Unity requires an x86-64 processor on Windows; ARM64 is not currently
 
 Cesium for Unity supports macOS as both a Unity Editor and Player platform. See the [Unity macOS](https://docs.unity3d.com/Manual/AppleMac.html) documentation for general information about develping Unity applications for the macOS platform.
 
-Cesium for Unity runs natively on both Intel x86-64 and Applie Silicon (M1, M2, M3, M4, M5, etc.) processors, and on macOS 10.15+.
+Cesium for Unity runs natively on both Intel x86-64 and Applie Silicon (M1, M2, M3, M4, M5, etc.) processors, and on macOS 11+.
 
 ## Android / Meta Quest {#android}
 

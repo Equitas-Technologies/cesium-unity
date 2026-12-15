@@ -608,7 +608,7 @@ namespace CesiumForUnity
 
                 string target = Environment.GetEnvironmentVariable("CESIUM_MACOS_DEPLOYMENT_TARGET");
                 if (string.IsNullOrEmpty(target))
-                    target = cpu == LibraryCpuArchitecture.ARM64 ? "11.0" : "10.15";
+                    target = "11.0";
                 else if (!Version.TryParse(target, out var version) || version.Major < 11)
                     throw new BuildFailedException("CESIUM_MACOS_DEPLOYMENT_TARGET must be 11.0 or newer.");
                 library.ExtraConfigureArgs.Add("-DCMAKE_OSX_DEPLOYMENT_TARGET=" + target);

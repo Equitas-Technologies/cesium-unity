@@ -163,7 +163,7 @@ namespace Build
                         var x64ConfigureArgs = configureArgs.Concat(new[]
                         {
                             "-DCMAKE_OSX_ARCHITECTURES=x86_64",
-                            "-DCMAKE_OSX_DEPLOYMENT_TARGET=" + (target ?? "10.15"),
+                            "-DCMAKE_OSX_DEPLOYMENT_TARGET=" + (target ?? "11.0"),
                             "-DCMAKE_INSTALL_PREFIX=" + Path.Combine(Utility.PackageRoot, "Editor", "x86_64")
                         });
                         Utility.Run("cmake", x64ConfigureArgs);

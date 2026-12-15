@@ -103,9 +103,10 @@ native player profile. Set `CESIUM_NATIVE_PROFILE=Speed` or
 `CESIUM_NATIVE_PROFILE=Size` to override the project setting in CI. Both use
 optimized code with symbols in Development builds.
 
-With Xcode 27, set `CESIUM_MACOS_DEPLOYMENT_TARGET=11.0` before launching
-Unity or the package builder to build both macOS slices for Big Sur or newer.
-This opts out of Catalina support. For a direct CMake build, pass
+macOS player builds and the package builder target macOS 11.0 (Big Sur) for
+both slices, because Xcode 27 no longer builds for Catalina. Set
+`CESIUM_MACOS_DEPLOYMENT_TARGET` to a newer version before launching Unity or
+the package builder to raise it. For a direct CMake build on Intel, pass
 `-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0` to the macOS configure command.
 Intel dependencies for this target use a separate vcpkg triplet.
 
