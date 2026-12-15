@@ -36,5 +36,33 @@ namespace CesiumForUnity
             }
         }
     }
+
+#if UNITY_VISIONOS
+    internal class CesiumVisionOSXcodeProcessor : IPostprocessBuildWithReport
+    {
+        public int callbackOrder => 0;
+
+        public void OnPostprocessBuild(BuildReport report)
+        {
+            if (report.summary.platform == BuildTarget.VisionOS)
+                EnableRtti(report.summary.outputPath);
+        }
+
+        // Unity compiles UnityFramework without RTTI. Its objects then define a private
+        // std::exception type_info that Cesium's handlers bind to, so exceptions derived from
+        // the system std::exception no longer match catch (std::exception&).
+        internal static void EnableRtti(string buildPath)
+        {
+            string projectPath = System.IO.Path.Combine(buildPath, "Unity-VisionOS.xcodeproj", "project.pbxproj");
+            if (!System.IO.File.Exists(projectPath))
+                throw new BuildFailedException($"Cesium could not find the visionOS Xcode project at {projectPath}.");
+
+            var project = new UnityEditor.iOS.Xcode.PBXProject();
+            project.ReadFromFile(projectPath);
+            project.SetBuildProperty(project.GetUnityFrameworkTargetGuid(), "GCC_ENABLE_CPP_RTTI", "YES");
+            project.WriteToFile(projectPath);
+        }
+    }
+#endif
 }
 #endif
