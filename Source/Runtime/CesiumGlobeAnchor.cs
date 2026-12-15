@@ -468,10 +468,13 @@ namespace CesiumForUnity
         {
             // If the ellipsoid changed since last sync, we need to update from transform since our ECEF mapping
             // is going to be invalid.
-            bool isEllipsoidChanged = this._lastEllipsoidRadii.HasValue && this._georeference != null ?
-                (this._lastEllipsoidRadii.Value.x != this._georeference.ellipsoid.radii.x ||
-                this._lastEllipsoidRadii.Value.y != this._georeference.ellipsoid.radii.y ||
-                this._lastEllipsoidRadii.Value.z != this._georeference.ellipsoid.radii.z) : true;
+            bool isEllipsoidChanged = true;
+            if (this._lastEllipsoidRadii.HasValue && this._georeference != null)
+            {
+                double3 radii = this._georeference.ellipsoid.radii;
+                double3 lastRadii = this._lastEllipsoidRadii.Value;
+                isEllipsoidChanged = lastRadii.x != radii.x || lastRadii.y != radii.y || lastRadii.z != radii.z;
+            }
 
             // If we don't have a local -> globe fixed matrix yet, we must update from the Transform
             bool updateFromTransform = !this._localToGlobeFixedMatrixIsValid;
@@ -487,6 +490,10 @@ namespace CesiumForUnity
 
             if (isEllipsoidChanged || updateFromTransform)
                 this.UpdateEcefFromTransform();
+            else if (this._georeference != null)
+                // The globe-fixed matrix is unchanged, so only the Transform needs to follow
+                // the georeference. This is what every anchor does when the origin moves.
+                this.UpdateTransformFromEcef(this._georeference);
             else
                 this.UpdateEcef(this._localToGlobeFixedMatrix);
         }
@@ -614,6 +621,92 @@ namespace CesiumForUnity
         {
             this.UpdateGeoreferenceIfNecessary();
             this.SetNewLocalToGlobeFixedMatrix(newModelToEcef);
+        }
+
+        /// <summary>
+        /// Places the Transform from the unchanged <see cref="localToGlobeFixedMatrix"/> and the
+        /// georeference's current origin. This matches what <see cref="SetNewLocalToGlobeFixedMatrix"/>
+        /// does when the matrix is unchanged, but stays in C#: it runs for every anchor each
+        /// time the origin moves, and the native round trips dominated that cost.
+        /// </summary>
+        private void UpdateTransformFromEcef(CesiumGeoreference georeference)
+        {
+            double4x4 anchorToLocal = math.mul(georeference.ecefToLocalMatrix, this._localToGlobeFixedMatrix);
+            ComputeTranslationRotationScale(anchorToLocal, out double3 translation, out double4 rotation, out double3 scale);
+
+            Transform transform = this.transform;
+            transform.localPosition = new Vector3((float)translation.x, (float)translation.y, (float)translation.z);
+            transform.localRotation = new Quaternion((float)rotation.x, (float)rotation.y, (float)rotation.z, (float)rotation.w);
+            transform.localScale = new Vector3((float)scale.x, (float)scale.y, (float)scale.z);
+
+            // Read back what Unity stored, as the native path does, so later change checks compare exactly.
+            this._lastLocalPosition = transform.localPosition;
+            this._lastLocalRotation = transform.localRotation;
+            this._lastLocalScale = transform.localScale;
+            this._lastLocalsAreValid = true;
+            this._lastEllipsoidRadii = georeference.ellipsoid.radii;
+        }
+
+        /// <summary>
+        /// Splits an affine matrix into translation, rotation (x, y, z, w) and scale, the same
+        /// way as Cesium Native's Transforms::computeTranslationRotationScaleFromMatrix.
+        /// </summary>
+        internal static void ComputeTranslationRotationScale(double4x4 matrix, out double3 translation, out double4 rotation, out double3 scale)
+        {
+            double3 c0 = matrix.c0.xyz, c1 = matrix.c1.xyz, c2 = matrix.c2.xyz;
+            scale = new double3(math.length(c0), math.length(c1), math.length(c2));
+            double3 r0 = c0 / scale.x, r1 = c1 / scale.y, r2 = c2 / scale.z;
+            if (math.dot(math.cross(c0, c1), c2) < 0.0)
+            {
+                r0 = -r0;
+                r1 = -r1;
+                r2 = -r2;
+                scale = -scale;
+            }
+
+            // glm::quat_cast, with m[column][row].
+            double fourXSquaredMinus1 = r0.x - r1.y - r2.z;
+            double fourYSquaredMinus1 = r1.y - r0.x - r2.z;
+            double fourZSquaredMinus1 = r2.z - r0.x - r1.y;
+            double fourWSquaredMinus1 = r0.x + r1.y + r2.z;
+
+            int biggestIndex = 0;
+            double fourBiggestSquaredMinus1 = fourWSquaredMinus1;
+            if (fourXSquaredMinus1 > fourBiggestSquaredMinus1)
+            {
+                fourBiggestSquaredMinus1 = fourXSquaredMinus1;
+                biggestIndex = 1;
+            }
+            if (fourYSquaredMinus1 > fourBiggestSquaredMinus1)
+            {
+                fourBiggestSquaredMinus1 = fourYSquaredMinus1;
+                biggestIndex = 2;
+            }
+            if (fourZSquaredMinus1 > fourBiggestSquaredMinus1)
+            {
+                fourBiggestSquaredMinus1 = fourZSquaredMinus1;
+                biggestIndex = 3;
+            }
+
+            double biggestVal = math.sqrt(fourBiggestSquaredMinus1 + 1.0) * 0.5;
+            double mult = 0.25 / biggestVal;
+            switch (biggestIndex)
+            {
+                case 0:
+                    rotation = new double4((r1.z - r2.y) * mult, (r2.x - r0.z) * mult, (r0.y - r1.x) * mult, biggestVal);
+                    break;
+                case 1:
+                    rotation = new double4(biggestVal, (r0.y + r1.x) * mult, (r2.x + r0.z) * mult, (r1.z - r2.y) * mult);
+                    break;
+                case 2:
+                    rotation = new double4((r0.y + r1.x) * mult, biggestVal, (r1.z + r2.y) * mult, (r2.x - r0.z) * mult);
+                    break;
+                default:
+                    rotation = new double4((r2.x + r0.z) * mult, (r1.z + r2.y) * mult, biggestVal, (r0.y - r1.x) * mult);
+                    break;
+            }
+
+            translation = matrix.c3.xyz;
         }
 
         private void UpdateEcefFromTransform()

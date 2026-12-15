@@ -53,9 +53,22 @@ namespace CesiumForUnity
                  "When the value of this property is 0.0, the origin is shifted continuously.")]
         private double _distance = 0.0;
 
+        // Cached because LateUpdate runs every frame. The georeference is refreshed
+        // when this object's parent chain changes; the anchor is required on this
+        // game object, so it only needs refreshing if it is destroyed.
+        private CesiumGeoreference _georeference;
+        private CesiumGlobeAnchor _anchor;
+
+        private void OnTransformParentChanged()
+        {
+            this._georeference = null;
+        }
+
         void LateUpdate()
         {
-            CesiumGeoreference georeference = this.GetComponentInParent<CesiumGeoreference>();
+            if (this._georeference == null)
+                this._georeference = this.GetComponentInParent<CesiumGeoreference>();
+            CesiumGeoreference georeference = this._georeference;
 
             if (georeference == null)
             {
@@ -63,7 +76,9 @@ namespace CesiumForUnity
                 return;
             }
 
-            CesiumGlobeAnchor anchor = this.GetComponent<CesiumGlobeAnchor>();
+            if (this._anchor == null)
+                this._anchor = this.GetComponent<CesiumGlobeAnchor>();
+            CesiumGlobeAnchor anchor = this._anchor;
 
             // The RequireComponent attribute should ensure the globe anchor exists, but it may not be active.
             if (anchor == null || !anchor.isActiveAndEnabled)
@@ -76,6 +91,31 @@ namespace CesiumForUnity
         }
 
         private List<CesiumSubScene> _sublevelsScratch = new List<CesiumSubScene>();
+        private List<CesiumSubScene> _componentScratch = new List<CesiumSubScene>();
+        private Stack<Transform> _searchScratch = new Stack<Transform>();
+
+        /// <summary>
+        /// Finds the sub-scenes under the georeference, including inactive ones, in the
+        /// same order as GetComponentsInChildren. Tilesets are not searched below: their
+        /// children are tile game objects created by Cesium, often thousands of them,
+        /// and walking them every frame dominated the cost of this component.
+        /// </summary>
+        private void FindSubScenes(CesiumGeoreference georeference)
+        {
+            this._sublevelsScratch.Clear();
+            this._searchScratch.Clear();
+            this._searchScratch.Push(georeference.transform);
+            while (this._searchScratch.Count > 0)
+            {
+                Transform current = this._searchScratch.Pop();
+                current.GetComponents(this._componentScratch);
+                this._sublevelsScratch.AddRange(this._componentScratch);
+                if (current.TryGetComponent(out Cesium3DTileset _))
+                    continue;
+                for (int i = current.childCount - 1; i >= 0; --i)
+                    this._searchScratch.Push(current.GetChild(i));
+            }
+        }
 
         private void UpdateFromEcef(CesiumGeoreference georeference, double3 ecef)
         {
@@ -83,7 +123,7 @@ namespace CesiumForUnity
             double distanceSquaredToClosest = double.MaxValue;
 
             // Are we inside a sub-level?
-            georeference.GetComponentsInChildren<CesiumSubScene>(true, this._sublevelsScratch);
+            this.FindSubScenes(georeference);
             foreach (CesiumSubScene level in this._sublevelsScratch)
             {
                 // TODO: Make sure ECEF position is actually up-to-date

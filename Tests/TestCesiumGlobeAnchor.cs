@@ -313,4 +313,81 @@ public class TestCesiumGlobeAnchor
         anchor.longitudeLatitudeHeight = new double3(1, 1, 1);
         Assert.That(anchor.longitudeLatitudeHeight, Is.EqualTo(new double3(1, 1, 1)).Using(epsilon6));
     }
+
+    // Unity.Mathematics has no double-precision TRS constructor.
+    private static double4x4 Trs(double3 t, quaternion r, double3 s)
+    {
+        double3x3 m = new double3x3(new float3x3(r));
+        return new double4x4(
+            new double4(m.c0 * s.x, 0.0),
+            new double4(m.c1 * s.y, 0.0),
+            new double4(m.c2 * s.z, 0.0),
+            new double4(t, 1.0));
+    }
+
+    [Test]
+    public void ComputeTranslationRotationScaleRebuildsTheMatrix()
+    {
+        var cases = new[]
+        {
+            (new double3(1.0e6, -2.5e6, 6.0e6), quaternion.Euler(0.3f, -1.2f, 2.7f), new double3(2.0, 2.0, 2.0)),
+            (new double3(5.0, 6.0, 7.0), quaternion.Euler(3.0f, 0.1f, -0.4f), new double3(0.5, 3.0, 1.5)),
+            // Mirrored: a negative determinant is reported as negative scale.
+            (new double3(-3.0, 0.0, 9.0), quaternion.Euler(-2.0f, 1.0f, 0.2f), new double3(-1.0, -1.0, -1.0)),
+        };
+        foreach (var (t, r, s) in cases)
+        {
+            double4x4 matrix = Trs(t, r, s);
+            CesiumGlobeAnchor.ComputeTranslationRotationScale(matrix, out double3 translation, out double4 rotation, out double3 scale);
+            double4x4 rebuilt = Trs(translation, new quaternion((float4)rotation), scale);
+            for (int c = 0; c < 4; ++c)
+                for (int row = 0; row < 4; ++row)
+                    Assert.That(rebuilt[c][row], Is.EqualTo(matrix[c][row]).Within(1e-5 * math.max(1.0, math.abs(matrix[c][row]))));
+            // The inputs come from single-precision rotations, so they are only nearly orthonormal.
+            Assert.That(math.length(rotation), Is.EqualTo(1.0).Within(1e-6));
+        }
+    }
+
+    [Test]
+    public void MovingTheOriginPlacesAnchorsLikeSettingTheirMatrix()
+    {
+        GameObject goGeoreference = new GameObject("Georeference");
+        CesiumGeoreference georeference = goGeoreference.AddComponent<CesiumGeoreference>();
+        georeference.SetOriginLongitudeLatitudeHeight(-105.0, 40.0, 1600.0);
+
+        // One anchor that follows its Transform, and one configured like a tile primitive.
+        var anchors = new List<CesiumGlobeAnchor>();
+        foreach (bool tileLike in new[] { false, true })
+        {
+            GameObject go = new GameObject(tileLike ? "TileLike" : "Anchored");
+            go.transform.parent = goGeoreference.transform;
+            go.transform.SetPositionAndRotation(new Vector3(120.0f, 35.0f, -80.0f), Quaternion.Euler(10.0f, 20.0f, 30.0f));
+            go.transform.localScale = new Vector3(1.5f, 2.0f, 0.5f);
+            CesiumGlobeAnchor anchor = go.AddComponent<CesiumGlobeAnchor>();
+            if (tileLike)
+            {
+                anchor.detectTransformChanges = false;
+                anchor.adjustOrientationForGlobeWhenMoving = false;
+            }
+            anchors.Add(anchor);
+        }
+
+        // Moving the origin re-places existing anchors from their unchanged matrices.
+        georeference.SetOriginLongitudeLatitudeHeight(-104.99, 40.01, 1650.0);
+
+        foreach (CesiumGlobeAnchor anchor in anchors)
+        {
+            // The reference goes through the native placement path.
+            GameObject goReference = new GameObject("Reference");
+            goReference.transform.parent = goGeoreference.transform;
+            CesiumGlobeAnchor reference = goReference.AddComponent<CesiumGlobeAnchor>();
+            reference.adjustOrientationForGlobeWhenMoving = false;
+            reference.localToGlobeFixedMatrix = anchor.localToGlobeFixedMatrix;
+
+            Transform actual = anchor.transform, expected = goReference.transform;
+            Assert.That(actual.localPosition, Is.EqualTo(expected.localPosition).Using(Vector3EqualityComparer.Instance));
+            Assert.That(actual.localScale, Is.EqualTo(expected.localScale).Using(Vector3EqualityComparer.Instance));
+            Assert.That(Quaternion.Angle(actual.localRotation, expected.localRotation), Is.LessThan(1e-3f));
+        }
+    }
 }
