@@ -6,6 +6,10 @@
 
 - Player builds for macOS now require macOS 11+ on Intel as well as Apple silicon. Previously, Intel players supported macOS 10.15+. Xcode 27 can no longer build for macOS 10.15.
 
+##### Fixes :wrench:
+
+- Fixed Development player builds for visionOS, iOS and the Web failing at the install step when `CESIUM_VCPKG_RELEASE_ONLY` was set.
+
 ## v1.27.0 - 2026-12-01
 
 ##### Additions :tada:
