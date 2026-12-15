@@ -6,6 +6,7 @@
 
 #include <DotNet/CesiumForUnity/Cesium3DTileset.h>
 #include <DotNet/Gsplat/GsplatAssetUncompressed.h>
+#include <DotNet/UnityEngine/Bounds.h>
 #include <DotNet/UnityEngine/GameObject.h>
 
 namespace CesiumForUnityNative {
@@ -35,6 +36,12 @@ struct CesiumPrimitiveInfo {
    * @brief The mode of the glTF primitive.
    */
   int32_t mode = -1; // Set only for successfully populated meshes.
+
+  /**
+   * @brief The local-space bounds of the primitive's vertices, computed in the
+   * worker thread so that the main thread does not have to scan them again.
+   */
+  DotNet::UnityEngine::Bounds bounds{};
 
   /**
    * @brief Whether or not the primitive contains translucent vertex

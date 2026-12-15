@@ -137,6 +137,7 @@ namespace CesiumForUnity
             Vector3 vertex = vertices[0];
 
             Bounds bounds = new Bounds(new Vector3(0, 0, 0), new Vector3(1, 2, 1));
+            mesh.bounds = bounds;
 
             MeshCollider meshCollider = go.AddComponent<MeshCollider>();
             meshCollider.sharedMesh = mesh;

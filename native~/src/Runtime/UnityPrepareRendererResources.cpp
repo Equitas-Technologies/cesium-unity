@@ -92,7 +92,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <optional>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
@@ -113,6 +115,53 @@ static const CesiumGltf::MaterialPBRMetallicRoughness
     defaultPbrMetallicRoughness;
 
 namespace {
+
+// Accumulates an axis-aligned box over vertex positions so the bounds can be
+// handed to Unity instead of having it scan the vertices again.
+struct BoundsAccumulator {
+  float min[3] = {
+      std::numeric_limits<float>::max(),
+      std::numeric_limits<float>::max(),
+      std::numeric_limits<float>::max()};
+  float max[3] = {
+      std::numeric_limits<float>::lowest(),
+      std::numeric_limits<float>::lowest(),
+      std::numeric_limits<float>::lowest()};
+
+  void add(const UnityEngine::Vector3& p) {
+    min[0] = std::min(min[0], p.x);
+    min[1] = std::min(min[1], p.y);
+    min[2] = std::min(min[2], p.z);
+    max[0] = std::max(max[0], p.x);
+    max[1] = std::max(max[1], p.y);
+    max[2] = std::max(max[2], p.z);
+  }
+
+  // Builds the Bounds without calling into C#, so it is safe on any thread,
+  // including Web workers. UnityEngine.Bounds is a center followed by extents;
+  // the Reinterop startup check verifies that layout.
+  UnityEngine::Bounds toBounds() const {
+    struct CenterExtents {
+      UnityEngine::Vector3 center;
+      UnityEngine::Vector3 extents;
+    } value{};
+    if (min[0] <= max[0] && min[1] <= max[1] && min[2] <= max[2]) {
+      value.center = {
+          (min[0] + max[0]) * 0.5f,
+          (min[1] + max[1]) * 0.5f,
+          (min[2] + max[2]) * 0.5f};
+      value.extents = {
+          (max[0] - min[0]) * 0.5f,
+          (max[1] - min[1]) * 0.5f,
+          (max[2] - min[2]) * 0.5f};
+    }
+    static_assert(sizeof(CenterExtents) == sizeof(UnityEngine::Bounds));
+    static_assert(std::is_trivially_copyable_v<UnityEngine::Bounds>);
+    UnityEngine::Bounds bounds{};
+    std::memcpy(&bounds, &value, sizeof(bounds));
+    return bounds;
+  }
+};
 
 // Non-indexed primitives need no temporary allocation.
 struct SequentialIndices {
@@ -413,10 +462,13 @@ public:
   void setSubMesh(
       const UnityEngine::Rendering::SubMeshDescriptor& subMesh) override {
     this->_meshData.subMeshCount(1);
+    // The caller validated the indices and filled in the bounds and vertex
+    // range, so Unity doesn't need to scan the buffers again.
     this->_meshData.SetSubMesh(
         0,
         subMesh,
-        UnityEngine::Rendering::MeshUpdateFlags::Default);
+        UnityEngine::Rendering::MeshUpdateFlags::DontValidateIndices |
+            UnityEngine::Rendering::MeshUpdateFlags::DontRecalculateBounds);
   }
 
 private:
@@ -772,6 +824,7 @@ void loadPrimitive(
   uint8_t* pBufferStart =
       writer.setVertexBuffer(vertexCount, descriptor, numberOfAttributes);
   uint8_t* pWritePos = pBufferStart;
+  BoundsAccumulator bounds;
 
   if (computeFlatNormals) {
     ::computeFlatNormals(
@@ -782,7 +835,9 @@ void loadPrimitive(
         positionView);
     for (int64_t i = 0; i < vertexCount; ++i) {
       TIndex vertexIndex = indices[i];
-      *reinterpret_cast<Vector3*>(pWritePos) = positionView[vertexIndex];
+      const Vector3& position = positionView[vertexIndex];
+      bounds.add(position);
+      *reinterpret_cast<Vector3*>(pWritePos) = position;
       // skip position and normal
       pWritePos += sizeof(Vector3) + normalSize;
       // Skip the slot allocated for vertex colors, we will fill them in
@@ -801,7 +856,9 @@ void loadPrimitive(
     }
   } else {
     for (int64_t i = 0; i < vertexCount; ++i) {
-      *reinterpret_cast<Vector3*>(pWritePos) = positionView[i];
+      const Vector3& position = positionView[i];
+      bounds.add(position);
+      *reinterpret_cast<Vector3*>(pWritePos) = position;
       pWritePos += sizeof(Vector3);
 
       if (hasNormals) {
@@ -872,9 +929,12 @@ void loadPrimitive(
   subMeshDescriptor.indexCount = indexCount;
   subMeshDescriptor.baseVertex = 0;
 
-  // These are calculated automatically by SetSubMesh
+  // SetSubMesh is told not to recalculate these. Every index refers to a
+  // written vertex, so the whole vertex buffer is the used range.
   subMeshDescriptor.firstVertex = 0;
-  subMeshDescriptor.vertexCount = 0;
+  subMeshDescriptor.vertexCount = vertexCount;
+  subMeshDescriptor.bounds = bounds.toBounds();
+  primitiveInfo.bounds = subMeshDescriptor.bounds;
 
   writer.setSubMesh(subMeshDescriptor);
 }
@@ -1296,18 +1356,27 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
   {
     UploadProfile profile{"mesh-apply", meshBytes};
 #endif
+    // Indices were validated and bounds computed in the worker thread.
     UnityEngine::Mesh::ApplyAndDisposeWritableMeshData(
         meshDataArray,
         meshes,
-        UnityEngine::Rendering::MeshUpdateFlags::Default);
+        UnityEngine::Rendering::MeshUpdateFlags::DontValidateIndices |
+            UnityEngine::Rendering::MeshUpdateFlags::DontRecalculateBounds);
 #ifdef CESIUM_PROFILE_UPLOADS
   }
 #endif
 
-  // TODO: we should be able to do this in the worker thread, even if
-  // we have to do it manually.
-  for (int32_t i = 0, len = meshes.Length(); i < len; ++i) {
-    meshes[i].RecalculateBounds();
+  // Set each mesh's bounds from the worker's result instead of scanning its
+  // vertices again here. Pooled meshes would otherwise keep stale bounds.
+  {
+    int32_t meshIndex = 0;
+    for (const CesiumPrimitiveInfo& primitiveInfo :
+         workerResult.meshDataResult.primitiveInfos) {
+      if (primitiveInfo.gsplatIndex == -1 && meshIndex < meshes.Length()) {
+        meshes[meshIndex].bounds(primitiveInfo.bounds);
+        ++meshIndex;
+      }
+    }
   }
 
 #ifdef __EMSCRIPTEN__

@@ -239,6 +239,22 @@ public class TestLocalTile
                         Assert.AreEqual(1.0f, Mathf.Abs(normal.z), 0.00001f);
                     Assert.AreEqual(3, filter.sharedMesh.uv.Length);
                     Assert.AreEqual(0, filter.sharedMesh.uv2.Length);
+
+                    // Bounds and the vertex range come from the worker thread,
+                    // so check them against the vertices Unity actually holds.
+                    Mesh mesh = filter.sharedMesh;
+                    Vector3[] vertices = mesh.vertices;
+                    var expected = new Bounds(vertices[0], Vector3.zero);
+                    foreach (var vertex in vertices)
+                        expected.Encapsulate(vertex);
+                    var subMesh = mesh.GetSubMesh(0);
+                    Assert.AreEqual(0, subMesh.firstVertex);
+                    Assert.AreEqual(mesh.vertexCount, subMesh.vertexCount);
+                    foreach (var actual in new[] { mesh.bounds, subMesh.bounds })
+                    {
+                        Assert.Less((actual.center - expected.center).magnitude, 1e-6f);
+                        Assert.Less((actual.extents - expected.extents).magnitude, 1e-6f);
+                    }
                 }
                 var splat = tile.GetComponentInChildren<Gsplat.GsplatRenderer>(true);
                 Assert.AreEqual(3, splat.GsplatAsset.SplatCount);
