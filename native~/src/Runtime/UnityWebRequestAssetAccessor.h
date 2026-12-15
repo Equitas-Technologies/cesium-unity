@@ -63,8 +63,8 @@ public:
 private:
   // Copies the download out of the handler's pooled NativeArray, which goes
   // back to the pool. Runs on the main thread when the request completes.
-  static std::vector<std::byte>
-  takeReceivedData(const DotNet::CesiumForUnity::NativeDownloadHandler& handler) {
+  static std::vector<std::byte> takeReceivedData(
+      const DotNet::CesiumForUnity::NativeDownloadHandler& handler) {
     std::vector<std::byte> data(size_t(handler.receivedLength()));
     handler.CopyReceivedData(data.data(), int64_t(data.size()));
     return data;

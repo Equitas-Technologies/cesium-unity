@@ -369,8 +369,8 @@ void selectToken(
                   token->resolve({});
                 return;
               }
-              if (!initial.isCurrent(server) ||
-                  getServer(window) != server || session == nullptr ||
+              if (!initial.isCurrent(server) || getServer(window) != server ||
+                  session == nullptr ||
                   generation != session.NativeImplementation().generation()) {
                 token->resolve({});
               } else {
