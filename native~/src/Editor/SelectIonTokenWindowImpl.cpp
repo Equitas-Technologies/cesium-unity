@@ -380,7 +380,10 @@ void selectToken(
               if (window != nullptr)
                 window.Close();
             })
-        .catchInMainThread(fail);
+        // Pass a copy: the continuation outlives this function, and a named
+        // lambda would be held by reference.
+        .catchInMainThread(
+            [fail](std::exception&& error) mutable { fail(std::move(error)); });
   } catch (const std::exception& error) {
     fail(std::runtime_error(error.what()));
   }
