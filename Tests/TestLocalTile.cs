@@ -5,6 +5,7 @@ using System;
 using System.Collections;
 using System.IO;
 using System.Linq;
+using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -131,6 +132,89 @@ public class TestLocalTile
         {
             CesiumMetalTexture.enabled = previous;
         }
+    }
+
+    // Tile primitives get pooled material instances: one per primitive while
+    // loaded, returned to the pool when the tileset unloads, and reused by the
+    // next load. Moving the origin re-places every primitive from its anchor.
+    [UnityTest]
+    public IEnumerator TilePrimitivesReusePooledMaterialsAndFollowTheOrigin()
+    {
+        bool previous = Helpers.batchPrimitives;
+        string path = Directory.CreateDirectory(Path.Combine(Application.temporaryCachePath,
+            Guid.NewGuid().ToString())).FullName;
+        var root = new GameObject("Pooled material test");
+        try
+        {
+            Helpers.batchPrimitives = false;
+            CesiumMaterialPool.Clear();
+            WriteTile(path, string.Join(",", Enumerable.Repeat(Triangle, 3)));
+            var georeference = root.AddComponent<CesiumGeoreference>();
+            georeference.SetOriginLongitudeLatitudeHeight(0, 0, 0);
+            var camera = new GameObject().AddComponent<Camera>();
+            camera.transform.SetParent(root.transform, false);
+            camera.transform.localPosition = new Vector3(0, 0, -5);
+            var child = new GameObject();
+            child.SetActive(false);
+            child.transform.SetParent(root.transform, false);
+            child.AddComponent<CesiumCameraManager>().additionalCameras.Add(camera);
+            var tileset = child.AddComponent<Cesium3DTileset>();
+            tileset.tilesetSource = CesiumDataSource.FromUrl;
+            tileset.url = new Uri(Path.Combine(path, "tileset.json")).AbsoluteUri;
+            tileset.createPhysicsMeshes = false;
+            GameObject tile = null;
+            tileset.OnTileGameObjectCreated += go => tile = go;
+
+            IEnumerator WaitForTile()
+            {
+                tile = null;
+                child.SetActive(true);
+                double end = Time.realtimeSinceStartupAsDouble + 15;
+                while (!tile && Time.realtimeSinceStartupAsDouble < end)
+                    yield return null;
+                Assert.IsNotNull(tile);
+            }
+
+            yield return WaitForTile();
+            Material[] first = tile.GetComponentsInChildren<MeshRenderer>(true)
+                .Select(renderer => renderer.sharedMaterial).ToArray();
+            Assert.AreEqual(3, first.Length);
+            Assert.AreEqual(3, first.Distinct().Count(), "Each primitive needs its own instance.");
+            foreach (Material material in first)
+                Assert.AreEqual(HideFlags.HideAndDontSave, material.hideFlags);
+
+            // Moving the origin places each primitive from its unchanged globe-fixed matrix.
+            georeference.SetOriginLongitudeLatitudeHeight(0.0001, 0.0001, 25.0);
+            foreach (var anchor in tile.GetComponentsInChildren<CesiumGlobeAnchor>(true))
+            {
+                double4x4 anchorToLocal = math.mul(georeference.ecefToLocalMatrix, anchor.localToGlobeFixedMatrix);
+                Vector3 expected = new Vector3(
+                    (float)anchorToLocal.c3.x, (float)anchorToLocal.c3.y, (float)anchorToLocal.c3.z);
+                Assert.Less((anchor.transform.localPosition - expected).magnitude, 1e-3f);
+            }
+
+            // Unloading returns every instance to the pool instead of destroying it.
+            child.SetActive(false);
+            yield return null;
+            Assert.AreEqual(3, CesiumMaterialPool.CountInactive);
+            foreach (Material material in first)
+                Assert.IsTrue(material != null);
+
+            // The next load reuses them.
+            yield return WaitForTile();
+            Material[] second = tile.GetComponentsInChildren<MeshRenderer>(true)
+                .Select(renderer => renderer.sharedMaterial).ToArray();
+            CollectionAssert.AreEquivalent(first, second);
+            Assert.AreEqual(0, CesiumMaterialPool.CountInactive);
+        }
+        finally
+        {
+            Helpers.batchPrimitives = previous;
+            UnityEngine.Object.Destroy(root);
+            Directory.Delete(path, true);
+        }
+        yield return null;
+        CesiumMaterialPool.Clear();
     }
 
     private static IEnumerator Load(bool batch, int count, string fixture = null)

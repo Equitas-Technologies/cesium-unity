@@ -19,7 +19,12 @@ namespace CesiumForUnity
 
         public void OnPreprocessBuild(BuildReport report)
         {
-            if (report.summary.platform == BuildTarget.WebGL && !PlayerSettings.WebGL.threadsSupport)
+            CheckPlayerSettings(report.summary.platform, PlayerSettings.WebGL.threadsSupport);
+        }
+
+        internal static void CheckPlayerSettings(BuildTarget target, bool threadsSupport)
+        {
+            if (target == BuildTarget.WebGL && !threadsSupport)
             {
                 throw new BuildFailedException(
                     "Cesium for Unity requires Enable Native C/C++ Multithreading in Web Player Settings.");
