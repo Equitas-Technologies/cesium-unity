@@ -1,5 +1,7 @@
 using Reinterop;
 using System;
+using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -62,29 +64,134 @@ namespace CesiumForUnity
         /// </summary>
         /// <param name="url">The URL to load the GeoJSON from.</param>
         /// <returns>A task that resolves to the loaded CesiumGeoJsonDocument, or null if loading failed.</returns>
-        public static async Task<CesiumGeoJsonDocument> LoadFromUrlAsync(string url)
+        public static Task<CesiumGeoJsonDocument> LoadFromUrlAsync(string url)
         {
-            var tcs = new TaskCompletionSource<CesiumGeoJsonDocument>();
-            LoadFromUrl(url, (document) =>
-            {
-                tcs.SetResult(document);
-            });
-            return await AwaitLoad(tcs.Task);
+            return StartLoad(callback => LoadFromUrl(url, callback));
         }
 
-        private static async Task<CesiumGeoJsonDocument> AwaitLoad(Task<CesiumGeoJsonDocument> load)
+        // Other initialization callbacks can request documents before ours
+        // runs. Publish the thread and context together with draining the queue.
+        internal sealed class LoadDispatcher
         {
-#if !UNITY_EDITOR
-            // The Editor ticks the shared async system. A player loading a
-            // standalone document may have no tileset to pump its requests.
-            while (!load.IsCompleted)
+            private readonly object _lock = new object();
+            private List<SendOrPostCallback> _pending;
+            private SynchronizationContext _context;
+            private int _thread;
+
+            internal void Capture()
             {
-                await Task.Yield();
-                if (!load.IsCompleted)
-                    DispatchLoadTasks();
+                var context = SynchronizationContext.Current;
+                if (context == null)
+                    return;
+
+                List<SendOrPostCallback> pending;
+                lock (_lock)
+                {
+                    _thread = Thread.CurrentThread.ManagedThreadId;
+                    _context = context;
+                    pending = _pending;
+                    _pending = null;
+                }
+
+                // Let Unity finish initialization before starting native requests.
+                if (pending != null)
+                    foreach (var begin in pending)
+                        context.Post(begin, context);
+            }
+
+            private void Dispatch(SendOrPostCallback begin)
+            {
+                SynchronizationContext context;
+                bool onMainThread;
+                lock (_lock)
+                {
+                    context = _context;
+                    if (context == null)
+                    {
+                        _pending ??= new List<SendOrPostCallback>();
+                        _pending.Add(begin);
+                        return;
+                    }
+                    onMainThread = Thread.CurrentThread.ManagedThreadId == _thread;
+                }
+
+                if (onMainThread)
+                    begin(context);
+                else
+                    context.Post(begin, context);
+            }
+
+            // Both startup and dispatch can touch Unity objects.
+            internal Task<CesiumGeoJsonDocument> StartLoad(Action<Action<CesiumGeoJsonDocument>> start)
+            {
+                var completion = new TaskCompletionSource<CesiumGeoJsonDocument>();
+                void Begin(object state)
+                {
+                    try
+                    {
+                        start(document => completion.TrySetResult(document));
+#if !UNITY_EDITOR
+                        // The Editor already ticks Cesium. Standalone players
+                        // may have no tileset to service pending requests.
+                        if (!completion.Task.IsCompleted)
+                            ((SynchronizationContext)state).Post(Pump, state);
+#endif
+                    }
+                    catch (Exception e)
+                    {
+                        completion.TrySetException(e);
+                    }
+                }
+
+#if !UNITY_EDITOR
+                void Pump(object state)
+                {
+                    if (completion.Task.IsCompleted)
+                        return;
+                    try
+                    {
+                        DispatchLoadTasks();
+                        if (!completion.Task.IsCompleted)
+                            ((SynchronizationContext)state).Post(Pump, state);
+                    }
+                    catch (Exception e)
+                    {
+                        completion.TrySetException(e);
+                    }
+                }
+#endif
+                Dispatch(Begin);
+                return completion.Task;
+            }
+        }
+
+        private static readonly LoadDispatcher _loads = new LoadDispatcher();
+
+#if UNITY_EDITOR
+        [UnityEditor.InitializeOnLoadMethod]
+#endif
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void CaptureUnityContext()
+        {
+#if UNITY_EDITOR
+            if (SynchronizationContext.Current == null)
+            {
+                UnityEditor.EditorApplication.delayCall += CaptureUnityContext;
+                return;
             }
 #endif
-            return await load;
+            _loads.Capture();
+        }
+
+#if !UNITY_EDITOR
+        // Some players may install the context after subsystem registration.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void CaptureBeforeSceneLoad() => _loads.Capture();
+#endif
+
+        internal static Task<CesiumGeoJsonDocument> StartLoad(Action<Action<CesiumGeoJsonDocument>> start)
+        {
+            return _loads.StartLoad(start);
         }
 
 #if !UNITY_EDITOR
@@ -96,31 +203,37 @@ namespace CesiumForUnity
         /// </summary>
         /// <param name="url">The URL to load the GeoJSON from.</param>
         /// <param name="callback">A callback that will be invoked when loading completes.</param>
-        private static partial void LoadFromUrl(string url, Action<CesiumGeoJsonDocument> callback);
+        internal static partial void LoadFromUrl(string url, Action<CesiumGeoJsonDocument> callback);
 
         /// <summary>
         /// Loads a GeoJSON document from Cesium ion asynchronously.
         /// </summary>
         /// <param name="ionAssetId">The Cesium ion asset ID.</param>
         /// <param name="ionAccessToken">The Cesium ion access token. If empty, the default token will be used.</param>
-        /// <param name="ionServer">The Cesium ion server to use. If null, the default server will be used.</param>
+        /// <param name="ionServer">The Cesium ion server to use. Passing null selects the default server.
+        /// If the supplied server is destroyed before loading starts, the load fails.</param>
         /// <returns>A task that resolves to the loaded CesiumGeoJsonDocument, or null if loading failed.</returns>
-        public static async Task<CesiumGeoJsonDocument> LoadFromCesiumIonAsync(
+        public static Task<CesiumGeoJsonDocument> LoadFromCesiumIonAsync(
             long ionAssetId,
             string ionAccessToken = "",
             CesiumIonServer ionServer = null)
         {
-            var tcs = new TaskCompletionSource<CesiumGeoJsonDocument>();
-            string serverUrl = ionServer != null ? ionServer.apiUrl : CesiumIonServer.defaultServer.apiUrl;
-            string token = !string.IsNullOrEmpty(ionAccessToken)
-                ? ionAccessToken
-                : (ionServer != null ? ionServer.defaultIonAccessToken : CesiumIonServer.defaultServer.defaultIonAccessToken);
-
-            LoadFromCesiumIon(ionAssetId, token, serverUrl, (document) =>
+            return StartLoad(callback =>
             {
-                tcs.SetResult(document);
+                // Only a managed null opts into the default. Unity also compares
+                // destroyed objects equal to null, so check liveness separately.
+                var server = ionServer is null ? CesiumIonServer.defaultServer : ionServer;
+                if (server == null)
+                {
+                    callback(null);
+                    return;
+                }
+
+                string token = !string.IsNullOrEmpty(ionAccessToken)
+                    ? ionAccessToken
+                    : server.defaultIonAccessToken;
+                LoadFromCesiumIon(ionAssetId, token, server.apiUrl, callback);
             });
-            return await AwaitLoad(tcs.Task);
         }
 
         /// <summary>

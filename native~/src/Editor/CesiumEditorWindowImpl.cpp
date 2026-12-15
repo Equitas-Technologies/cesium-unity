@@ -82,50 +82,57 @@ void CesiumEditorWindowImpl::AddAssetFromIon(
     assetIDs.push_back(overlayID);
   }
 
-  SelectIonTokenWindowImpl::SelectAndAuthorizeToken(getServer(), assetIDs)
+  // Asset lookups can outlive authorization. Do not create objects that
+  // would use a different default by the time those lookups complete.
+  auto authorized = std::make_shared<std::optional<DefaultTokenSnapshot>>();
+  SelectIonTokenWindowImpl::SelectAndAuthorizeToken(
+      getServer(),
+      assetIDs,
+      active)
       .thenInMainThread(
-          [connection, tilesetID, active](
+          [connection, tilesetID, active, authorized](
               const std::optional<CesiumIonClient::Token>& token) {
             if (!token || !active())
               throw std::runtime_error("Token selection canceled");
+            authorized->emplace(getServer());
             return connection->asset(tilesetID);
           })
-      .thenInMainThread(
-          [connection, tilesetID, overlayID, active](
-              CesiumIonClient::Response<CesiumIonClient::Asset>&& response) {
-            if (!active())
-              throw std::runtime_error("Window closed or session changed");
-            if (!response.value && response.httpStatusCode != 404)
-              throw std::runtime_error(response.errorMessage);
-            if (!response.value.has_value()) {
-              return connection->getAsyncSystem().createResolvedFuture<int64_t>(
-                  std::move(int64_t(tilesetID)));
-            }
+      .thenInMainThread([connection, tilesetID, overlayID, active, authorized](
+                            CesiumIonClient::Response<CesiumIonClient::Asset>&&
+                                response) {
+        if (!active() || !authorized->value().isCurrent(getServer()))
+          throw std::runtime_error("Window closed, session or token changed");
+        if (!response.value && response.httpStatusCode != 404)
+          throw std::runtime_error(response.errorMessage);
+        if (!response.value.has_value()) {
+          return connection->getAsyncSystem().createResolvedFuture<int64_t>(
+              std::move(int64_t(tilesetID)));
+        }
 
-            if (overlayID >= 0) {
-              return connection->asset(overlayID).thenInMainThread(
-                  [overlayID](
-                      CesiumIonClient::Response<CesiumIonClient::Asset>&&
-                          overlayResponse) {
-                    if (!overlayResponse.value &&
-                        overlayResponse.httpStatusCode != 404)
-                      throw std::runtime_error(overlayResponse.errorMessage);
-                    return overlayResponse.value.has_value()
-                               ? int64_t(-1)
-                               : int64_t(overlayID);
-                  });
-            } else {
-              return connection->getAsyncSystem().createResolvedFuture<int64_t>(
-                  -1);
-            }
-          })
+        if (overlayID >= 0) {
+          return connection->asset(overlayID).thenInMainThread(
+              [overlayID](CesiumIonClient::Response<CesiumIonClient::Asset>&&
+                              overlayResponse) {
+                if (!overlayResponse.value &&
+                    overlayResponse.httpStatusCode != 404)
+                  throw std::runtime_error(overlayResponse.errorMessage);
+                return overlayResponse.value.has_value() ? int64_t(-1)
+                                                         : int64_t(overlayID);
+              });
+        } else {
+          return connection->getAsyncSystem().createResolvedFuture<int64_t>(-1);
+        }
+      })
       .thenInMainThread([active,
+                         authorized,
                          tilesetName,
                          overlayName,
                          tilesetID,
                          overlayID](int64_t missingAsset) {
         if (!active())
           return;
+        if (!authorized->value().isCurrent(getServer()))
+          throw std::runtime_error("Project token changed");
         if (missingAsset != -1) {
           System::String assetName =
               missingAsset == tilesetID ? tilesetName : overlayName;

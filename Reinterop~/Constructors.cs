@@ -9,7 +9,9 @@ namespace Reinterop
         public static void Generate(CppGenerationContext context, TypeToGenerate item, GeneratedResult result)
         {
             if (item.Type.IsStatic)
-                GenerateStatic(context, item, result);
+            {
+                if (context.EmitNative) GenerateStatic(context, item, result);
+            }
             else
                 GenerateNonStatic(context, item, result);
         }
@@ -53,6 +55,19 @@ namespace Reinterop
 
             string interopFunctionName = $"Construct_{Interop.HashParameters(constructor.Parameters)}";
 
+            // The static field should be initialized at startup.
+            var (csName, csContent) = Interop.CreateCSharpDelegateInit(context, item.Type, constructor, interopFunctionName);
+            init.Functions.Add(new(
+                CppName: $"{definition.Type.GetFullyQualifiedName()}::{interopFunctionName}",
+                CppTypeSignature: $"{interopReturnType.GetFullyQualifiedName()} (*)({string.Join(", ", interopParameters.Select(parameter => parameter.InteropType.GetFullyQualifiedName()))})",
+                CppTypeDefinitionsReferenced: new[] { definition.Type },
+                CppTypeDeclarationsReferenced: new[] { interopReturnType }.Concat(interopParameters.Select(parameter => parameter.Type)),
+                CSharpName: csName,
+                CSharpContent: csContent
+            ));
+            if (!context.EmitNative)
+                return;
+
             string templateSpecialization = Interop.GetTemplateSpecialization(declaration.Type);
 
             // A private, static field of function pointer type that will call
@@ -69,16 +84,6 @@ namespace Reinterop
                 TypeDeclarationsReferenced: new[] { interopReturnType }.Concat(interopParameters.Select(parameter => parameter.InteropType))
             ));
 
-            // The static field should be initialized at startup.
-            var (csName, csContent) = Interop.CreateCSharpDelegateInit(context, item.Type, constructor, interopFunctionName);
-            init.Functions.Add(new(
-                CppName: $"{definition.Type.GetFullyQualifiedName()}::{interopFunctionName}",
-                CppTypeSignature: $"{interopReturnType.GetFullyQualifiedName()} (*)({string.Join(", ", interopParameters.Select(parameter => parameter.InteropType.GetFullyQualifiedName()))})",
-                CppTypeDefinitionsReferenced: new[] { definition.Type },
-                CppTypeDeclarationsReferenced: new[] { interopReturnType }.Concat(interopParameters.Select(parameter => parameter.Type)),
-                CSharpName: csName,
-                CSharpContent: csContent
-            ));
 
             // For blittable structs, add static "Construct" functions rather than C++ constructors.
             // This way we can use default construction and member initialization and avoid a call into C# to
@@ -103,7 +108,7 @@ namespace Reinterop
                             {{definition.Type.Name}} result;
                             {{interopFunctionName}}({{string.Join(", ", parameterPassStrings)}});
                             if (reinteropException != nullptr)
-                                throw Reinterop::ReinteropNativeException(::DotNet::System::Exception(::DotNet::Reinterop::ObjectHandle(reinteropException)));
+                                throw {{context.ReinteropNamespace}}::ReinteropNativeException({{context.SystemNamespace}}::Exception({{context.ReinteropNamespace}}::ObjectHandle(reinteropException)));
                             return result;
                         }
                         """,
@@ -135,7 +140,7 @@ namespace Reinterop
                                 void* reinteropException = nullptr;
                                 void* handle = {{interopFunctionName}}({{string.Join(", ", parameterPassStrings)}});
                                 if (reinteropException != nullptr)
-                                    throw Reinterop::ReinteropNativeException(::DotNet::System::Exception(::DotNet::Reinterop::ObjectHandle(reinteropException)));
+                                    throw {{context.ReinteropNamespace}}::ReinteropNativeException({{context.SystemNamespace}}::Exception({{context.ReinteropNamespace}}::ObjectHandle(reinteropException)));
                                 return handle;
                             }())
                         {

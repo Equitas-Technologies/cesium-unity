@@ -1,5 +1,6 @@
 #include "IonTokenTroubleshootingWindowImpl.h"
 
+#include "AuthorizeToken.h"
 #include "CesiumIonSessionImpl.h"
 #include "SelectIonTokenWindowImpl.h"
 
@@ -27,8 +28,7 @@ namespace CesiumForUnityNative {
 namespace {
 
 CesiumForUnity::CesiumIonServer
-getServer(const DotNet::CesiumForUnity::IonTokenTroubleshootingWindow& window) {
-  CesiumForUnity::CesiumIonAsset asset = window.ionAsset();
+getServer(const CesiumForUnity::CesiumIonAsset& asset) {
   if (asset.tileset() != nullptr) {
     return asset.tileset().ionServer();
   } else if (asset.overlay() != nullptr) {
@@ -45,7 +45,7 @@ getServer(const DotNet::CesiumForUnity::IonTokenTroubleshootingWindow& window) {
 CesiumForUnity::CesiumIonSession getSession(
     const DotNet::CesiumForUnity::IonTokenTroubleshootingWindow& window) {
   return CesiumForUnity::CesiumIonServerManager::instance().GetSession(
-      getServer(window));
+      getServer(window.ionAsset()));
 }
 
 void getTokenTroubleShootingDetails(
@@ -59,7 +59,7 @@ void getTokenTroubleShootingDetails(
       ionSession.getAssetAccessor(),
       token,
       ionSession.getAppData(),
-      getServer(window).apiUrl().ToStlString());
+      getServer(window.ionAsset()).apiUrl().ToStlString());
 
   CesiumForUnity::CesiumIonAsset ionAsset = window.ionAsset();
 
@@ -157,7 +157,7 @@ void IonTokenTroubleshootingWindowImpl::GetTroubleshootingDetails(
         window.assetTokenDetails());
   }
 
-  CesiumForUnity::CesiumIonServer server = getServer(window);
+  CesiumForUnity::CesiumIonServer server = getServer(window.ionAsset());
   System::String defaultToken = server.defaultIonAccessToken();
   getTokenTroubleShootingDetails(
       window,
@@ -176,7 +176,16 @@ void IonTokenTroubleshootingWindowImpl::AuthorizeToken(
     const DotNet::CesiumForUnity::IonTokenTroubleshootingWindow& window,
     DotNet::System::String token,
     bool isDefaultToken) {
-  CesiumForUnity::CesiumIonSession session = getSession(window);
+  using Result = TokenAuthorization;
+  auto ionAsset = window.ionAsset();
+  if (ionAsset.IsNull())
+    return;
+  const auto assetID = ionAsset.ionAssetID();
+  const auto server = getServer(ionAsset);
+  if (server == nullptr)
+    return;
+  CesiumForUnity::CesiumIonSession session =
+      CesiumForUnity::CesiumIonServerManager::instance().GetSession(server);
   CesiumIonSessionImpl& sessionImpl = session.NativeImplementation();
   const std::optional<CesiumIonClient::Connection>& maybeConnection =
       sessionImpl.getConnection();
@@ -187,77 +196,85 @@ void IonTokenTroubleshootingWindowImpl::AuthorizeToken(
     return;
   }
 
+  auto current = [server, session, generation = sessionImpl.generation()]()
+      -> const CesiumIonClient::Connection* {
+    if (server == nullptr || session == nullptr)
+      return nullptr;
+    auto& impl = session.NativeImplementation();
+    const auto& connection = impl.getConnection();
+    return generation == impl.generation() && connection ? &*connection
+                                                         : nullptr;
+  };
+  auto sameTarget = [ionAsset,
+                     assetID,
+                     server,
+                     original = ionAsset.ionAccessToken(),
+                     apiUrl = server.apiUrl(),
+                     defaultId = server.defaultIonAccessTokenId(),
+                     token,
+                     isDefaultToken]() {
+    return !ionAsset.IsNull() && server != nullptr &&
+           getServer(ionAsset) == server && server.apiUrl() == apiUrl &&
+           ionAsset.ionAssetID() == assetID &&
+           ionAsset.ionAccessToken() == original &&
+           (isDefaultToken ? (server.defaultIonAccessToken() == token &&
+                              server.defaultIonAccessTokenId() == defaultId)
+                           : original == token);
+  };
   sessionImpl.findToken(token.ToStlString())
       .thenInMainThread(
-          [connection = *maybeConnection,
-           ionAsset = window.ionAsset(),
-           isDefaultToken](
+          [async = sessionImpl.getAsyncSystem(), current, sameTarget, assetID](
               CesiumIonClient::Response<CesiumIonClient::Token>&& response) {
-            if (ionAsset.IsNull()) {
-              return connection.getAsyncSystem().createResolvedFuture();
-            }
-
-            if (!response.value) {
-              UnityEngine::Debug::LogError(System::String(
-                  "Cannot grant a token access to an asset because the token "
-                  "was not found in the signed-in Cesium ion "
-                  "account."));
-              return connection.getAsyncSystem().createResolvedFuture();
-            }
-
-            if (!response.value->assetIds) {
-              UnityEngine::Debug::LogWarning(System::String(
-                  "Cannot grant a token access to an asset because the token "
-                  "appears to already have access to all assets."));
-              return connection.getAsyncSystem().createResolvedFuture();
-            }
-
-            int64_t ionAssetID = ionAsset.ionAssetID();
-
-            auto it = std::find(
-                response.value->assetIds->begin(),
-                response.value->assetIds->end(),
-                ionAssetID);
-            if (it != response.value->assetIds->end()) {
-              UnityEngine::Debug::LogWarning(System::String(
-                  "Cannot grant a token access to an asset because the token "
-                  "appears to already have access to the asset."));
-              return connection.getAsyncSystem().createResolvedFuture();
-            }
-
-            response.value->assetIds->emplace_back(ionAssetID);
-
-            return connection
-                .modifyToken(
-                    response.value->id,
-                    response.value->name,
-                    response.value->assetIds,
-                    response.value->scopes,
-                    response.value->allowedUrls)
-                .thenInMainThread([ionAsset, isDefaultToken](
-                                      CesiumIonClient::Response<
-                                          CesiumIonClient::NoValue>&& result) {
-                  if (result.value) {
-                    // Refresh the object now that the token is valid
-                    // (hopefully).
-                    if (!ionAsset.IsNull()) {
-                      if (isDefaultToken) {
-                        CesiumForUnity::IonTokenTroubleshootingWindow::
-                            UseDefaultToken(ionAsset);
-                      } else {
-                        // Set the token to the same value to force a refresh.
-                        ionAsset.ionAccessToken(ionAsset.ionAccessToken());
-                      }
-                    }
-                  } else {
-                    UnityEngine::Debug::LogError(System::String(
-                        "An error occurred while attempting to modify a token "
-                        "to grant it access to an asset. Please visit "
-                        "https://cesium.com/ion/tokens to modify the token "
-                        "manually."));
-                  }
-                });
-          });
+            if (!current() || !sameTarget())
+              return async.createResolvedFuture(Result{});
+            if (!response.value || response.value->id.empty())
+              throw std::runtime_error(
+                  "Token not found in the signed-in Cesium ion account.");
+            return authorizeToken(
+                async,
+                [current, sameTarget]() {
+                  return sameTarget() ? current() : nullptr;
+                },
+                response.value->id,
+                {assetID});
+          })
+      .thenInMainThread([session,
+                         current,
+                         sameTarget,
+                         ionAsset,
+                         isDefaultToken](Result&& updated) {
+        if (!current())
+          return;
+        if (!sameTarget()) {
+          UnityEngine::Debug::LogWarning(
+              System::String("The asset or token changed during authorization. "
+                             "Its current token was preserved."));
+          return;
+        }
+        if (!updated.token)
+          return;
+        if (!updated.changed) {
+          UnityEngine::Debug::LogWarning(System::String(
+              updated.token->assetIds
+                  ? "The ion token already lists this asset. Check its scopes "
+                    "and URL restrictions."
+                  : "The ion token already allows all assets. Check its scopes "
+                    "and URL restrictions."));
+          return;
+        }
+        session.NativeImplementation().invalidateProjectDefaultTokenDetails();
+        if (isDefaultToken)
+          CesiumForUnity::IonTokenTroubleshootingWindow::UseDefaultToken(
+              ionAsset);
+        else
+          ionAsset.ionAccessToken(ionAsset.ionAccessToken());
+      })
+      .catchInMainThread([current](std::exception&& e) {
+        if (current())
+          UnityEngine::Debug::LogError(System::String(
+              std::string("Cannot authorize ion assets. Please retry. ") +
+              e.what()));
+      });
 }
 
 void IonTokenTroubleshootingWindowImpl::SelectNewDefaultToken(
@@ -272,7 +289,7 @@ void IonTokenTroubleshootingWindowImpl::SelectNewDefaultToken(
     return;
   }
 
-  SelectIonTokenWindowImpl::SelectNewToken(getServer(window))
+  SelectIonTokenWindowImpl::SelectNewToken(getServer(window.ionAsset()))
       .thenInMainThread(
           [ionAsset = window.ionAsset()](
               const std::optional<CesiumIonClient::Token>& newToken) {

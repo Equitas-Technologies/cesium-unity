@@ -21,6 +21,7 @@ namespace Reinterop
 
         private void GenerateDelegate(CppGenerationContext context, GeneratedResult result, TypeToGenerate item, CppType itemType)
         {
+            CppType objectHandle = CppObjectHandle.GetCppType(context);
             CppType implementationType = new CppType(InteropTypeKind.Unknown, itemType.Namespaces, itemType.Name + "Native", null, 0, "<functional>");
 
             if (result.CppImplementationInvoker == null)
@@ -47,30 +48,33 @@ namespace Reinterop
                 templateSpecialization = $"<{string.Join(", ", itemType.GenericArguments.Select(arg => arg.GetFullyQualifiedName()))}>";
             }
 
-            result.CppDeclaration.Elements.Add(new(
-                Content: $"static void* (*CreateDelegate)(void* pCallbackFunction);",
-                IsPrivate: true));
-            result.CppDefinition.Elements.Add(new(
-                Content: $"void* (*{itemType.Name}{templateSpecialization}::CreateDelegate)(void* pCallbackFunction) = nullptr;"));
+            if (context.EmitNative)
+            {
+                result.CppDeclaration.Elements.Add(new(
+                    Content: $"static void* (*CreateDelegate)(void* pCallbackFunction);",
+                    IsPrivate: true));
+                result.CppDefinition.Elements.Add(new(
+                    Content: $"void* (*{itemType.Name}{templateSpecialization}::CreateDelegate)(void* pCallbackFunction) = nullptr;"));
 
-            result.CppDeclaration.Elements.Add(new(
-                Content: $"using FunctionSignature = {returnType.GetFullyQualifiedName()} ({string.Join(", ", callbackParameters.Select(p => p.Type.AsParameterType().GetFullyQualifiedName()))});"
-            ));
-            result.CppDeclaration.Elements.Add(new(
-                Content: $"{itemType.Name}(std::function<FunctionSignature> callback);",
-                TypeDeclarationsReferenced: callbackParameters.Select(p => p.Type.AsParameterType()),
-                AdditionalIncludes: new[] { "<functional>" }
-            ));
-
-            result.CppDefinition.Elements.Add(new(
-                Content:
-                    $$"""
-                    {{itemType.Name}}{{templateSpecialization}}::{{itemType.Name}}(std::function<FunctionSignature> callback) :
-                        _handle(CreateDelegate(reinterpret_cast<void*>(new std::function<FunctionSignature>(std::move(callback)))))
-                    {
-                    }
-                    """
+                result.CppDeclaration.Elements.Add(new(
+                    Content: $"using FunctionSignature = {returnType.GetFullyQualifiedName()} ({string.Join(", ", callbackParameters.Select(p => p.Type.AsParameterType().GetFullyQualifiedName()))});"
                 ));
+                result.CppDeclaration.Elements.Add(new(
+                    Content: $"{itemType.Name}(std::function<FunctionSignature> callback);",
+                    TypeDeclarationsReferenced: callbackParameters.Select(p => p.Type.AsParameterType()),
+                    AdditionalIncludes: new[] { "<functional>" }
+                ));
+
+                result.CppDefinition.Elements.Add(new(
+                    Content:
+                        $$"""
+                        {{itemType.Name}}{{templateSpecialization}}::{{itemType.Name}}(std::function<FunctionSignature> callback) :
+                            _handle(CreateDelegate(reinterpret_cast<void*>(new std::function<FunctionSignature>(std::move(callback)))))
+                        {
+                        }
+                        """
+                    ));
+            }
 
             // A C# delegate type that wraps a std::function, and arranges for
             // the invoke and dispose to be implemented in C++.
@@ -192,24 +196,22 @@ namespace Reinterop
             }
 
             result.CppImplementationInvoker.Functions.Add(new(
-                Content:
+                Signature: new(invokeCallbackName, interopReturnType.GetFullyQualifiedName(), interopParameters.Select(p => $"{p.InteropType.GetFullyQualifiedName()} {p.Name}").Concat(new[] { "void** reinteropException" }).ToArray()),
+                Body: !context.EmitNative ? string.Empty :
                     $$"""
-                    #if defined(_WIN32)
-                    __declspec(dllexport)
-                    #endif
-                    {{interopReturnType.GetFullyQualifiedName()}} {{invokeCallbackName}}({{string.Join(", ", interopParameters.Select(p => $"{p.InteropType.GetFullyQualifiedName()} {p.Name}").Concat(new[] { "void** reinteropException" }))}}) {
+                    {
                       auto pFunc = reinterpret_cast<std::function<{{itemType.GetFullyQualifiedName()}}::FunctionSignature>*>(pCallbackFunction);
                       try {
                         {{resultImplementation}}(*pFunc)({{string.Join(", ", callParameters)}});
                         {{returnImplementation}}
-                      } catch (::DotNet::Reinterop::ReinteropNativeException& e) {
-                        *reinteropException = ::DotNet::Reinterop::ObjectHandle(e.GetDotNetException().GetHandle()).Release();
+                      } catch ({{context.ReinteropNamespace}}::ReinteropNativeException& e) {
+                        *reinteropException = {{context.ReinteropNamespace}}::ObjectHandle(e.GetDotNetException().GetHandle()).Release();
                         {{returnDefault}}
                       } catch (std::exception& e) {
-                        *reinteropException = ::DotNet::Reinterop::ReinteropException(::DotNet::System::String(e.what())).GetHandle().Release();
+                        *reinteropException = {{context.ReinteropNamespace}}::ReinteropException({{context.SystemNamespace}}::String(e.what())).GetHandle().Release();
                         {{returnDefault}}
                       } catch (...) {
-                        *reinteropException = ::DotNet::Reinterop::ReinteropException(::DotNet::System::String("An unknown native exception occurred.")).GetHandle().Release();
+                        *reinteropException = {{context.ReinteropNamespace}}::ReinteropException({{context.SystemNamespace}}::String("An unknown native exception occurred.")).GetHandle().Release();
                         {{returnDefault}}
                       }                   
                     }
@@ -222,52 +224,52 @@ namespace Reinterop
                 }));
 
             result.CppImplementationInvoker.Functions.Add(new(
-                Content:
+                Signature: new(disposeCallbackName, "void", new[] { "void* pCallbackFunction" }),
+                Body: !context.EmitNative ? string.Empty :
                     $$"""
-                    #if defined(_WIN32)
-                    __declspec(dllexport)
-                    #endif
-                    void {{disposeCallbackName}}(void* pCallbackFunction) {
+                    {
                       auto pFunc = reinterpret_cast<std::function<{{itemType.GetFullyQualifiedName()}}::FunctionSignature>*>(pCallbackFunction);
                       delete pFunc;
                     }
                     """));
 
             // Add operator+ and operator- to combine and remove delegates, respectively.
-            result.CppDeclaration.Elements.Add(new(
-                Content: $"static void* (*CombineDelegates)(void* thiz, void* rhs);",
-                IsPrivate: true));
-            result.CppDeclaration.Elements.Add(new(
-                Content: $"static void* (*RemoveDelegate)(void* thiz, void* rhs);",
-                IsPrivate: true));
+            if (context.EmitNative)
+            {
+                result.CppDeclaration.Elements.Add(new(
+                    Content: $"static void* (*CombineDelegates)(void* thiz, void* rhs);",
+                    IsPrivate: true));
+                result.CppDeclaration.Elements.Add(new(
+                    Content: $"static void* (*RemoveDelegate)(void* thiz, void* rhs);",
+                    IsPrivate: true));
 
-            result.CppDefinition.Elements.Add(new(
-                Content: $"void* (*{itemType.GetFullyQualifiedName()}::CombineDelegates)(void* thiz, void* rhs) = nullptr;"));
-            result.CppDefinition.Elements.Add(new(
-                Content: $"void* (*{itemType.GetFullyQualifiedName()}::RemoveDelegate)(void* thiz, void* rhs) = nullptr;"));
+                result.CppDefinition.Elements.Add(new(
+                    Content: $"void* (*{itemType.GetFullyQualifiedName()}::CombineDelegates)(void* thiz, void* rhs) = nullptr;"));
+                result.CppDefinition.Elements.Add(new(
+                    Content: $"void* (*{itemType.GetFullyQualifiedName()}::RemoveDelegate)(void* thiz, void* rhs) = nullptr;"));
 
-            result.CppDeclaration.Elements.Add(new(
-                Content: $"{itemType.GetFullyQualifiedName()} operator+(const {itemType.GetFullyQualifiedName()}& rhs) const;"));
-            result.CppDeclaration.Elements.Add(new(
-                Content: $"{itemType.GetFullyQualifiedName()} operator-(const {itemType.GetFullyQualifiedName()}& rhs) const;"));
+                result.CppDeclaration.Elements.Add(new(
+                    Content: $"{itemType.GetFullyQualifiedName()} operator+(const {itemType.GetFullyQualifiedName()}& rhs) const;"));
+                result.CppDeclaration.Elements.Add(new(
+                    Content: $"{itemType.GetFullyQualifiedName()} operator-(const {itemType.GetFullyQualifiedName()}& rhs) const;"));
 
-            CppType objectHandle = CppObjectHandle.GetCppType(context);
 
-            result.CppDefinition.Elements.Add(new(
-                Content:
-                    $$"""
-                    {{itemType.GetFullyQualifiedName()}} {{itemType.GetFullyQualifiedName(false)}}::operator+(const {{itemType.GetFullyQualifiedName()}}& rhs) const {
-                      return {{itemType.GetFullyQualifiedName()}}({{objectHandle.GetFullyQualifiedName()}}(CombineDelegates(this->GetHandle().GetRaw(), rhs.GetHandle().GetRaw())));
-                    }
-                    """,
-                TypeDefinitionsReferenced: new[] { objectHandle }));
-            result.CppDefinition.Elements.Add(new(
-                Content:
-                    $$"""
-                    {{itemType.GetFullyQualifiedName()}} {{itemType.GetFullyQualifiedName(false)}}::operator-(const {{itemType.GetFullyQualifiedName()}}& rhs) const {
-                      return {{itemType.GetFullyQualifiedName()}}({{objectHandle.GetFullyQualifiedName()}}(RemoveDelegate(this->GetHandle().GetRaw(), rhs.GetHandle().GetRaw())));
-                    }
-                    """));
+                result.CppDefinition.Elements.Add(new(
+                    Content:
+                        $$"""
+                        {{itemType.GetFullyQualifiedName()}} {{itemType.GetFullyQualifiedName(false)}}::operator+(const {{itemType.GetFullyQualifiedName()}}& rhs) const {
+                          return {{itemType.GetFullyQualifiedName()}}({{objectHandle.GetFullyQualifiedName()}}(CombineDelegates(this->GetHandle().GetRaw(), rhs.GetHandle().GetRaw())));
+                        }
+                        """,
+                    TypeDefinitionsReferenced: new[] { objectHandle }));
+                result.CppDefinition.Elements.Add(new(
+                    Content:
+                        $$"""
+                        {{itemType.GetFullyQualifiedName()}} {{itemType.GetFullyQualifiedName(false)}}::operator-(const {{itemType.GetFullyQualifiedName()}}& rhs) const {
+                          return {{itemType.GetFullyQualifiedName()}}({{objectHandle.GetFullyQualifiedName()}}(RemoveDelegate(this->GetHandle().GetRaw(), rhs.GetHandle().GetRaw())));
+                        }
+                        """));
+            }
 
             string csTypeName = Interop.GetUniqueNameForType(csType);
             string csCombineDelegatesName = csTypeName + "_CombineDelegates";
@@ -313,22 +315,25 @@ namespace Reinterop
                     """
             ));
 
-            // Add a Dispose method to free the native function without waiting for the finalizer.
-            result.CppDeclaration.Elements.Add(new(
-                Content: $"static void (*DisposeDelegate)(void* thiz);",
-                IsPrivate: true));
-            result.CppDefinition.Elements.Add(new(
-                Content: $"void (*{itemType.GetFullyQualifiedName()}::DisposeDelegate)(void* thiz) = nullptr;"));
-            result.CppDeclaration.Elements.Add(new(
-                Content: $"void Dispose();"));
-            result.CppDefinition.Elements.Add(new(
-                Content: 
-                    $$"""
-                    void {{itemType.GetFullyQualifiedName()}}::Dispose() {
-                        DisposeDelegate(this->GetHandle().GetRaw());
-                    }
-                    """
-            ));
+            if (context.EmitNative)
+            {
+                // Add a Dispose method to free the native function without waiting for the finalizer.
+                result.CppDeclaration.Elements.Add(new(
+                    Content: $"static void (*DisposeDelegate)(void* thiz);",
+                    IsPrivate: true));
+                result.CppDefinition.Elements.Add(new(
+                    Content: $"void (*{itemType.GetFullyQualifiedName()}::DisposeDelegate)(void* thiz) = nullptr;"));
+                result.CppDeclaration.Elements.Add(new(
+                    Content: $"void Dispose();"));
+                result.CppDefinition.Elements.Add(new(
+                    Content:
+                        $$"""
+                        void {{itemType.GetFullyQualifiedName()}}::Dispose() {
+                            DisposeDelegate(this->GetHandle().GetRaw());
+                        }
+                        """
+                ));
+            }
 
             result.Init.Functions.Add(new(
                 CppName: $"{itemType.GetFullyQualifiedName()}::DisposeDelegate",

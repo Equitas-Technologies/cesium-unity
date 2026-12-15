@@ -1,6 +1,4 @@
-﻿using System.Text;
-
-namespace Reinterop
+﻿namespace Reinterop
 {
     internal class CppSourceFileNamespace
     {
@@ -50,27 +48,6 @@ namespace Reinterop
                 return "#pragma once" + Environment.NewLine + Environment.NewLine + content;
             else
                 return content;
-        }
-
-        public void Write(CppGenerationContext options)
-        {
-            string path = Path.Combine(options.OutputDirectory, Filename);
-            string directory = Path.GetDirectoryName(path);
-            if (!Directory.Exists(directory))
-                Directory.CreateDirectory(directory);
-
-            string newContent = this.ToContentString();
-
-            if (File.Exists(path))
-            {
-                string existing = File.ReadAllText(path, Encoding.UTF8);
-
-                // If the content hasn't changed, there's no need to rewrite it.
-                if (existing == newContent)
-                    return;
-            }
-
-            File.WriteAllText(path, newContent, Encoding.UTF8);
         }
 
         private string GetNamespace(string? name, CppSourceFileNamespace content)

@@ -12,6 +12,14 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Compile and exercise the generated C# and C++ bridge
+        run: |
+          git submodule update --init native~/extern/enum-flags
+          dotnet publish Reinterop~ -c Release -o .
+          dotnet run --project ReinteropTests~ --configuration Release -- ./Reinterop.dll
       - name: Check source formatting
         run: |
           cd native~
@@ -54,7 +62,7 @@ jobs:
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "10.0.103"
+          global-json-file: global.json
       - name: Cache vcpkg artifacts
         uses: actions/cache@v4
         with:
@@ -174,8 +182,10 @@ jobs:
   MacOS:
     needs: [QuickChecks]
     runs-on: macos-15
-    # Only allow a single macOS build at a time, for Unity licensing reasons
-    concurrency: mac
+    # Share one Unity license, keeping both Apple packages pending across pushes.
+    concurrency:
+      group: mac
+      queue: max
     steps:
       - name: Make some more disk space
         run: |
@@ -215,7 +225,7 @@ jobs:
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "10.0.103"
+          global-json-file: global.json
       - name: Cache vcpkg artifacts
         uses: actions/cache@v4
         with:
@@ -337,10 +347,11 @@ jobs:
           project=~/cesium/CesiumForUnityBuildProject
           /Applications/Unity/Hub/Editor/2022.3.41f1/Unity.app/Contents/MacOS/Unity \
             -runTests -batchmode -projectPath "$project" -testPlatform EditMode \
-            -testFilter 'TestIonSession;TestNativeProfiles' \
+            -testFilter 'TestIonSession;TestNativeProfiles;TestReinteropReload' \
             -testResults "$project/EditMode.xml" -logFile -
           grep -q '<test-case .*TestIonSession' "$project/EditMode.xml"
           grep -q '<test-case .*TestNativeProfiles' "$project/EditMode.xml"
+          grep -q '<test-case .*TestReinteropReload' "$project/EditMode.xml"
       - name: Run Tests
         env:
           CESIUM_ION_TOKEN_FOR_TESTS: ${{ secrets.CESIUM_ION_TOKEN_FOR_TESTS }}
@@ -368,7 +379,7 @@ jobs:
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "10.0.103"
+          global-json-file: global.json
       - name: Debug build problem
         run: |
           ls -la /home/runner
@@ -489,7 +500,7 @@ jobs:
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "10.0.103"
+          global-json-file: global.json
       - name: Cache vcpkg artifacts
         uses: actions/cache@v4
         with:
@@ -606,7 +617,9 @@ jobs:
   VisionOS:
     needs: [QuickChecks]
     runs-on: xcode-27
-    concurrency: mac
+    concurrency:
+      group: mac
+      queue: max
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -615,9 +628,8 @@ jobs:
           submodules: recursive
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: |
-            9.0.x
-            10.0.103
+          global-json-file: global.json
+          dotnet-version: "9.0.x"
       - name: Check Xcode and visionOS SDKs
         run: |
           xcodebuild -version

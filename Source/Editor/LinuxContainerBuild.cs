@@ -21,10 +21,26 @@ namespace CesiumForUnity
         /// <summary>
         /// Creates the content of the bash script that installs build tools and runs CMake inside the container.
         /// </summary>
-        internal static string CreateBuildScript(string configureArgs, string buildArgs)
+        internal static string CreateBuildScript(
+            string configureArgs, string buildArgs, string? playerDirectory = null, bool clean = false)
         {
+            // The host owns the variant directory and open log. Contents created
+            // by CMake on the bind mount can only be removed by the container.
+            string cleanup = "";
+            if (playerDirectory != null)
+            {
+                // Docker starts in native~. Only allow an immediate build child.
+                if (!System.Text.RegularExpressions.Regex.IsMatch(playerDirectory, @"\Abuild-[A-Za-z0-9_-]+\z"))
+                    throw new ArgumentException("Invalid player build directory.", nameof(playerDirectory));
+
+                string remove = clean
+                    ? "find . -mindepth 1 ! -path ./build.log -delete"
+                    : "rm -rf -- ./artifacts";
+                cleanup = $"(test ! -L ./{playerDirectory} && cd ./{playerDirectory} && {remove})\n";
+            }
+
             return "#!/bin/bash\n" +
-                "set -e\n" +
+                "set -e\n" + cleanup +
                 "dnf install -q -y dnf-plugins-core\n" +
                 "dnf config-manager --set-enabled powertools\n" +
                 "dnf module enable -y llvm-toolset\n" +

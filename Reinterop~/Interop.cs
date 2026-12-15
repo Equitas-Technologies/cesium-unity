@@ -1,5 +1,4 @@
 ﻿using Microsoft.CodeAnalysis;
-using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -86,7 +85,7 @@ namespace Reinterop
             // explanation of why it's needed.
             bool hasStructRewrite = false;
             CSharpType csOriginalInteropReturnType = csInteropReturnType;
-            if (csReturnType.Kind == InteropTypeKind.BlittableStruct || csReturnType.Kind == InteropTypeKind.Nullable)
+            if (AbiType.UsesReturnBuffer(csReturnType.Kind))
             {
                 hasStructRewrite = true;
                 if (csReturnType.Kind == InteropTypeKind.Nullable)
@@ -314,7 +313,7 @@ namespace Reinterop
             // explanation of why it's needed.
             bool hasStructRewrite = false;
             CSharpType csOriginalInteropReturnType = csInteropReturnType;
-            if (csReturnType.Kind == InteropTypeKind.BlittableStruct || csReturnType.Kind == InteropTypeKind.Nullable)
+            if (AbiType.UsesReturnBuffer(csReturnType.Kind))
             {
                 hasStructRewrite = true;
                 if (csReturnType.Kind == InteropTypeKind.Nullable)
@@ -351,13 +350,20 @@ namespace Reinterop
                     implementation += Environment.NewLine + $"return {csReturnType.GetConversionToInteropType("result")};";
                 }
             }
-            else
+            else if (!field.IsStatic && csType.Kind == InteropTypeKind.NonBlittableStructWrapper)
             {
-                // A property setter.
+                // An unboxing conversion yields a copy. Commit the updated value
+                // to the wrapper's handle just as we do for property setters.
                 implementation =
                     $$"""
-                    {{invocationTarget}} = {{callParameterList}};
+                    var thizUnboxed = {{csType.GetParameterConversionFromInteropType("thiz")}};
+                    thizUnboxed.{{accessName}} = {{callParameterList}};
+                    Reinterop.ObjectHandleUtility.ResetHandleObject(thiz, thizUnboxed);
                     """;
+            }
+            else
+            {
+                implementation = $"{invocationTarget} = {callParameterList};";
             }
 
             string baseName = $"{GetUniqueNameForType(csType)}_Field_{(isGet ? "get" : "set")}_{field.Name}";
@@ -422,7 +428,7 @@ namespace Reinterop
 
         public static void GenerateForType(CppGenerationContext context, TypeToGenerate item, GeneratedResult result)
         {
-            string initializeReinteropHeader = context.BaseNamespace == null ? "<initializeReinterop.h>" : $"<{context.BaseNamespace.Replace("::", "/")}/initializeReinterop.h>";
+            string initializeReinteropHeader = string.IsNullOrEmpty(context.BaseNamespace) ? "<initializeReinterop.h>" : $"<{context.BaseNamespace.Replace("::", "/")}/initializeReinterop.h>";
             result.CppDeclaration.Elements.Add(new(
                 Content: "friend std::uint8_t (::initializeReinterop)(std::uint64_t validationHash, void** functionPointers, std::int32_t count);",
                 IsPrivate: true,
@@ -437,25 +443,6 @@ namespace Reinterop
             {
                 byte[] hash = md5.ComputeHash(bytes);
                 return System.Convert.ToBase64String(hash);
-            }
-        }
-
-        public static ulong InsecureHash64bits(string s)
-        {
-            byte[] bytes = Encoding.UTF8.GetBytes(s);
-            using (MD5 md5 = MD5.Create())
-            {
-                byte[] hash = md5.ComputeHash(bytes);
-
-                ulong result = 0;
-
-                for (int i = 0; i < sizeof(ulong) && i < hash.Length; ++i)
-                {
-                    result <<= 8;
-                    result |= hash[i];
-                }
-
-                return result;
             }
         }
 
@@ -503,6 +490,7 @@ namespace Reinterop
                 case SpecialType.System_UInt64:
                 case SpecialType.System_Boolean:
                 case SpecialType.System_IntPtr:
+                case SpecialType.System_UIntPtr:
                 case SpecialType.System_Void:
                     return InteropTypeKind.Primitive;
             }
@@ -551,19 +539,36 @@ namespace Reinterop
             if (!type.IsValueType)
                 return false;
 
+            // Nullable<T> crosses method boundaries through an explicit presence
+            // flag. Its in-memory layout is not the layout of std::optional<T>.
+            if (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+                return false;
+
             if (IsBlittablePrimitive(type))
                 return true;
 
-            ImmutableArray<ISymbol> members = type.GetMembers();
-            foreach (ISymbol member in members)
+            if (type.TypeKind != TypeKind.Struct || type.IsRefLikeType || !type.IsUnmanagedType ||
+                !context.Compilation.IsSymbolAccessibleWithin(type, context.BridgeAssembly) ||
+                !context.Layouts.Supports(type))
+                return false;
+
+            foreach (var attr in type.GetAttributes())
             {
-                if (member.Kind != SymbolKind.Field)
-                    continue;
+                if (attr.AttributeClass?.ToDisplayString() == "System.Runtime.InteropServices.StructLayoutAttribute" &&
+                    (!Equals(attr.ConstructorArguments.FirstOrDefault().Value, 0) ||
+                     attr.NamedArguments.Any(p => p.Key == "Pack" && !Equals(p.Value.Value, 0)) ||
+                     attr.NamedArguments.Any(p => p.Key == "Size" && (p.Value.Value is not int size ||
+                         !MetadataLayout.SupportsSize(size, BridgeAbi.Fields(type).Any())))))
+                    return false;
+            }
 
-                IFieldSymbol? field = member as IFieldSymbol;
-                if (field == null || field.IsStatic)
-                    continue;
-
+            foreach (var field in BridgeAbi.Fields(type))
+            {
+                if (!BridgeAbi.CanTakeAddress(field) && !context.CanMeasurePrivateFields)
+                    return false;
+                if (field.IsFixedSizeBuffer || field.GetAttributes().Any(a =>
+                    a.AttributeClass?.ToDisplayString() == "System.Runtime.InteropServices.FieldOffsetAttribute"))
+                    return false;
                 if (!IsBlittableStruct(context, field.Type, depth + 1))
                     return false;
             }
@@ -640,7 +645,7 @@ namespace Reinterop
         /// <returns>True if the method has been rewritten, otherwise false.</returns>
         public static bool RewriteStructReturn(ref IEnumerable<(string ParameterName, string CallSiteName, CppType Type, CppType InteropType)> interopParameters, ref CppType returnType, ref CppType interopReturnType)
         {
-            if (returnType.Kind == InteropTypeKind.BlittableStruct)
+            if (AbiType.Passing(returnType.Kind) == AbiTransfer.Indirect)
             {
                 CppType originalInteropReturnType = interopReturnType;
                 interopReturnType = CppType.Void;
@@ -652,9 +657,7 @@ namespace Reinterop
 
                 return true;
             }
-            else if (returnType.Kind == InteropTypeKind.Nullable &&
-                     (interopReturnType.Kind == InteropTypeKind.BlittableStruct ||
-                      interopReturnType.Kind == InteropTypeKind.Primitive))
+            else if (AbiType.Passing(returnType.Kind) == AbiTransfer.Optional && CppType.SupportsOptional(interopReturnType))
             {
                 CppType originalInteropReturnType = interopReturnType;
                 interopReturnType = CppType.UInt8;

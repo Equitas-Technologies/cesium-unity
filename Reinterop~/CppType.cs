@@ -8,6 +8,7 @@ namespace Reinterop
         Pointer = 1,
         Reference = 2,
         Const = 4,
+        ConstPointer = 16,
         DoublePointer = 9 // A double pointer is also a pointer
     }
 
@@ -22,6 +23,7 @@ namespace Reinterop
         public readonly IReadOnlyCollection<CppType>? GenericArguments;
         public readonly CppTypeFlags Flags;
         public readonly string? HeaderOverride;
+        public readonly CppType? EnumUnderlyingType;
 
         private static readonly string[] StandardNamespace = { "std" };
         private static readonly string[] FlagsNamespace = { "flags" };
@@ -47,13 +49,16 @@ namespace Reinterop
         public static readonly CppType Void = CreatePrimitiveType(NoNamespace, "void");
         public static readonly CppType NullPointer = CreatePrimitiveType(StandardNamespace, "nullptr_t", 0, IncludeCStdDef);
 
+        public static bool SupportsOptional(CppType type) =>
+            type.Kind == InteropTypeKind.BlittableStruct || type.Kind == InteropTypeKind.Primitive;
+
         public static CppType FromCSharp(CppGenerationContext context, ITypeSymbol type)
         {
             INamedTypeSymbol? named = type as INamedTypeSymbol;
             if (named != null && named.Name == "Nullable" && named.TypeArguments.Length == 1)
             {
                 CppType nullabledType = CppType.FromCSharp(context, named.TypeArguments[0]);
-                if (nullabledType.Kind == InteropTypeKind.BlittableStruct || nullabledType.Kind == InteropTypeKind.Primitive)
+                if (SupportsOptional(nullabledType))
                     return new CppType(InteropTypeKind.Nullable, new[] {"std"}, "optional", new[] { nullabledType }, 0, "<optional>");
             }
 
@@ -103,6 +108,8 @@ namespace Reinterop
                         return Boolean;
                     case SpecialType.System_IntPtr:
                         return VoidPointer;
+                    case SpecialType.System_UIntPtr:
+                        return CreatePrimitiveType(StandardNamespace, "uintptr_t", 0, IncludeCStdInt);
                     case SpecialType.System_Void:
                         return Void;
                 }
@@ -143,7 +150,8 @@ namespace Reinterop
                 name += named.Arity;
             }
 
-            return new CppType(kind, namespaces, name, genericArguments, 0);
+            CppType? underlying = named?.EnumUnderlyingType == null ? null : FromCSharp(context, named.EnumUnderlyingType);
+            return new CppType(kind, namespaces, name, genericArguments, 0, enumUnderlyingType: underlying);
         }
 
         public CppType(
@@ -152,13 +160,15 @@ namespace Reinterop
             string name,
             IReadOnlyCollection<CppType>? genericArguments,
             CppTypeFlags flags,
-            string? headerOverride = null)
+            string? headerOverride = null,
+            CppType? enumUnderlyingType = null)
         {
+            this.EnumUnderlyingType = enumUnderlyingType;
             this.Kind = kind;
             if (namespaces == StandardNamespace || namespaces == NoNamespace)
                 this.Namespaces = namespaces;
             else
-                this.Namespaces = new List<string>(namespaces);
+                this.Namespaces = namespaces.SelectMany(n => n.Split(new[] { "::" }, StringSplitOptions.None)).ToArray();
             this.Name = name;
             if (genericArguments != null)
                 this.GenericArguments = new List<CppType>(genericArguments);
@@ -205,7 +215,7 @@ namespace Reinterop
             string modifier = Flags.HasFlag(CppTypeFlags.Const) ? "const " : "";
             string suffix = "";
             if (Flags.HasFlag(CppTypeFlags.DoublePointer))
-                suffix = "**";
+                suffix = Flags.HasFlag(CppTypeFlags.ConstPointer) ? "* const*" : "**";
             else if (Flags.HasFlag(CppTypeFlags.Pointer))
                 suffix = "*";
             else if (Flags.HasFlag(CppTypeFlags.Reference))
@@ -241,14 +251,12 @@ namespace Reinterop
                 string suffix = "";
                 if (Kind == InteropTypeKind.BlittableStruct || Kind == InteropTypeKind.NonBlittableStructWrapper)
                     typeType = "struct";
-                else if (Kind == InteropTypeKind.Enum)
+                else if (EnumUnderlyingType != null)
+                {
                     typeType = "enum class";
-                else if (Kind == InteropTypeKind.EnumFlags) {
-                    typeType = "enum class";
-                    // TODO: What if the original C# enum was some other 
-                    // integral type though?
-                    suffix = " : uint32_t";
-                } else
+                    suffix = " : " + EnumUnderlyingType.GetFullyQualifiedName();
+                }
+                else
                     typeType = "class";
                 forwardDeclarations.Add(
                     $$"""
@@ -291,6 +299,9 @@ namespace Reinterop
 
             }
 
+            if (EnumUnderlyingType != null)
+                includes.Add(IncludeCStdInt);
+
             if (this.HeaderOverride != null)
             {
                 includes.Add(this.HeaderOverride);
@@ -324,26 +335,32 @@ namespace Reinterop
 
         public CppType AsPointer()
         {
-            return new CppType(Kind, Namespaces, Name, GenericArguments, Flags | CppTypeFlags.Pointer, HeaderOverride);
+            var pointer = Flags.HasFlag(CppTypeFlags.Pointer) ? CppTypeFlags.DoublePointer : CppTypeFlags.Pointer;
+            return new CppType(Kind, Namespaces, Name, GenericArguments, (Flags & ~CppTypeFlags.Reference) | pointer, HeaderOverride, EnumUnderlyingType);
         }
 
         public CppType AsReference()
         {
-            return new CppType(Kind, Namespaces, Name, GenericArguments, Flags | CppTypeFlags.Reference, HeaderOverride);
+            return new CppType(Kind, Namespaces, Name, GenericArguments, Flags | CppTypeFlags.Reference, HeaderOverride, EnumUnderlyingType);
         }
 
         public CppType AsConstReference()
         {
-            return new CppType(Kind, Namespaces, Name, GenericArguments, Flags | CppTypeFlags.Const | CppTypeFlags.Reference & ~CppTypeFlags.Pointer, HeaderOverride);
+            return new CppType(Kind, Namespaces, Name, GenericArguments, Flags | CppTypeFlags.Const | CppTypeFlags.Reference & ~CppTypeFlags.Pointer, HeaderOverride, EnumUnderlyingType);
         }
 
         public CppType AsConstPointer()
         {
-            return new CppType(Kind, Namespaces, Name, GenericArguments, Flags | CppTypeFlags.Const | CppTypeFlags.Pointer & ~CppTypeFlags.Reference, HeaderOverride);
+            // For a pointer payload the optional owns a const pointer slot,
+            // e.g. void* const* for the address of a const optional<IntPtr> value.
+            var pointer = Flags.HasFlag(CppTypeFlags.Pointer)
+                ? CppTypeFlags.DoublePointer | CppTypeFlags.ConstPointer
+                : CppTypeFlags.Pointer | CppTypeFlags.Const;
+            return new CppType(Kind, Namespaces, Name, GenericArguments, (Flags & ~CppTypeFlags.Reference) | pointer, HeaderOverride, EnumUnderlyingType);
         }
 
         public CppType AsEnumFlags() {
-          return new CppType(InteropTypeKind.EnumFlags, FlagsNamespace, "flags", new CppType[]{ this }, 0, IncludeEnumFlags);
+          return new CppType(InteropTypeKind.EnumFlags, FlagsNamespace, "flags", new CppType[]{ this }, 0, IncludeEnumFlags, EnumUnderlyingType);
         }
 
         /// <summary>
@@ -393,7 +410,7 @@ namespace Reinterop
         public CppType AsSimpleType()
         {
             if (this.Flags != 0)
-                return new CppType(this.Kind, this.Namespaces, this.Name, this.GenericArguments, 0, this.HeaderOverride);
+                return new CppType(this.Kind, this.Namespaces, this.Name, this.GenericArguments, 0, this.HeaderOverride, EnumUnderlyingType);
             else
                 return this;
         }
@@ -411,6 +428,8 @@ namespace Reinterop
                 // marshal bools as uint8_t.
                 return UInt8;
             }
+            else if (AbiType.Passing(this.Kind) == AbiTransfer.Handle)
+                return VoidPointer;
             else if (this.Kind == InteropTypeKind.Primitive)
                 return this;
             else if (this.Kind == InteropTypeKind.BlittableStruct)
@@ -428,10 +447,10 @@ namespace Reinterop
                 CppType underlying = this.GenericArguments.FirstOrDefault();
                 if (this.Flags.HasFlag(CppTypeFlags.Const) && this.Flags.HasFlag(CppTypeFlags.Reference))
                     return underlying.AsConstPointer();
-                return underlying.AsSimpleType();
+                return underlying;
             }
             else if (this.Kind == InteropTypeKind.Enum || this.Kind == InteropTypeKind.EnumFlags)
-                return UInt32;
+                return EnumUnderlyingType!;
 
             return VoidPointer;
         }
@@ -464,7 +483,7 @@ namespace Reinterop
                     else
                         return $"{variableName}.GetHandle().Release()";
                 case InteropTypeKind.Enum:
-                    return $"::std::uint32_t({variableName})";
+                    return $"static_cast<{EnumUnderlyingType!.GetFullyQualifiedName()}>({variableName})";
                 case InteropTypeKind.EnumFlags:
                     return $"{variableName}.underlying_value()";
                 case InteropTypeKind.Primitive:

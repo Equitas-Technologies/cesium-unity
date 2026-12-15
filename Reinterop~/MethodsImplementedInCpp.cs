@@ -26,16 +26,33 @@ namespace Reinterop
             {
                 string createName = $$"""{{wrapperType.GetFullyQualifiedName(false).Replace("::", "_")}}_CreateImplementation""";
                 result.CppImplementationInvoker.Functions.Add(new(
-                    Content:
+                    Signature: new(createName, "void*", new[] { "void** handle", "void** reinteropException" }, true),
+                    Body: !context.EmitNative ? string.Empty :
                         $$"""
-                    #if defined(_WIN32)
-                    __declspec(dllexport)
-                    #endif
-                    void* {{createName}}(void* handle) {
-                      const {{wrapperType.GetFullyQualifiedName()}} wrapper{{{objectHandleType.GetFullyQualifiedName()}}(handle)};
-                      auto pImpl = new {{implType.GetFullyQualifiedName()}}(wrapper);
-                      pImpl->addReference();
-                      return reinterpret_cast<void*>(pImpl);
+                    {
+                      try {
+                        {{objectHandleType.GetFullyQualifiedName()}} owner(*handle);
+                        *handle = nullptr;
+                        const {{wrapperType.GetFullyQualifiedName()}} wrapper{std::move(owner)};
+                        auto pImpl = new {{implType.GetFullyQualifiedName()}}(wrapper);
+                        pImpl->addReference();
+                        return reinterpret_cast<void*>(pImpl);
+                      } catch (...) {
+                        // A failure to allocate the translated exception must not
+                        // unwind through P/Invoke either. Null signals that case.
+                        try {
+                          try {
+                            throw;
+                          } catch (const {{context.ReinteropNamespace}}::ReinteropNativeException& e) {
+                            *reinteropException = {{context.ReinteropNamespace}}::ObjectHandle(e.GetDotNetException().GetHandle()).Release();
+                          } catch (const std::exception& e) {
+                            *reinteropException = {{context.ReinteropNamespace}}::ReinteropException({{context.SystemNamespace}}::String(e.what())).GetHandle().Release();
+                          } catch (...) {
+                            *reinteropException = {{context.ReinteropNamespace}}::ReinteropException({{context.SystemNamespace}}::String("An unknown native exception occurred.")).GetHandle().Release();
+                          }
+                        } catch (...) {}
+                        return nullptr;
+                      }
                     }
                     """,
                     TypeDefinitionsReferenced: new[]
@@ -43,7 +60,10 @@ namespace Reinterop
                     wrapperType,
                     implType,
                     objectHandleType,
-                    }));
+                    CppReinteropException.GetCppType(context),
+                    CSharpReinteropException.GetCppWrapperType(context),
+                    CppType.FromCSharp(context, context.Compilation.GetSpecialType(SpecialType.System_String))
+                    }, AdditionalIncludes: new[] { "<utility>" }));
 
                 result.CSharpPartialMethodDefinitions.Methods.Add(new(
                     methodDefinition:
@@ -58,17 +78,15 @@ namespace Reinterop
                     interopFunctionDeclaration:
                         $$"""
                     [DllImport("{{context.NativeLibraryName}}", CallingConvention=CallingConvention.Cdecl)]
-                    private static extern System.IntPtr {{createName}}(System.IntPtr thiz);
+                    private static extern System.IntPtr {{createName}}(ref System.IntPtr thiz, out System.IntPtr exception);
                     """));
 
                 string destroyName = $$"""{{wrapperType.GetFullyQualifiedName(false).Replace("::", "_")}}_DestroyImplementation""";
                 result.CppImplementationInvoker.Functions.Add(new(
-                    Content:
+                    Signature: new(destroyName, "void", new[] { "void* pImpl" }),
+                    Body: !context.EmitNative ? string.Empty :
                         $$"""
-                    #if defined(_WIN32)
-                    __declspec(dllexport)
-                    #endif
-                    void {{destroyName}}(void* pImpl) {
+                    {
                       auto pImplTyped = reinterpret_cast<{{implType.GetFullyQualifiedName()}}*>(pImpl);
                       if (pImplTyped) pImplTyped->releaseReference();
                     }
@@ -163,24 +181,27 @@ namespace Reinterop
             // Add a method to the C++ wrapper that allows access to the C++ implementation.
             if (needsInstance)
             {
-                result.CppDeclaration.Elements.Add(new(
-                    Content: $"static void* (*Property_get_NativeImplementation)(void*);",
-                    IsPrivate: true));
-                result.CppDeclaration.Elements.Add(new(
-                    Content: $"::{implType.AsReference().GetFullyQualifiedName()} NativeImplementation() const noexcept;",
-                    TypeDeclarationsReferenced: new[] { implType.AsReference() }
-                ));
+                if (context.EmitNative)
+                {
+                    result.CppDeclaration.Elements.Add(new(
+                        Content: $"static void* (*Property_get_NativeImplementation)(void*);",
+                        IsPrivate: true));
+                    result.CppDeclaration.Elements.Add(new(
+                        Content: $"::{implType.AsReference().GetFullyQualifiedName()} NativeImplementation() const noexcept;",
+                        TypeDeclarationsReferenced: new[] { implType.AsReference() }
+                    ));
 
-                result.CppDefinition.Elements.Add(new(
-                    Content: $"void* (*{wrapperType.Name}::Property_get_NativeImplementation)(void*) = nullptr;"));
-                result.CppDefinition.Elements.Add(new(
-                    Content:
-                        $$"""
-                    ::{{implType.AsReference().GetFullyQualifiedName()}} {{wrapperType.Name}}::NativeImplementation() const noexcept {
-                      return *reinterpret_cast<::{{implType.GetFullyQualifiedName()}}*>(Property_get_NativeImplementation(this->_handle.GetRaw()));
-                    }
-                    """
-                ));
+                    result.CppDefinition.Elements.Add(new(
+                        Content: $"void* (*{wrapperType.Name}::Property_get_NativeImplementation)(void*) = nullptr;"));
+                    result.CppDefinition.Elements.Add(new(
+                        Content:
+                            $$"""
+                        ::{{implType.AsReference().GetFullyQualifiedName()}} {{wrapperType.Name}}::NativeImplementation() const noexcept {
+                          return *reinterpret_cast<::{{implType.GetFullyQualifiedName()}}*>(Property_get_NativeImplementation(this->_handle.GetRaw()));
+                        }
+                        """
+                    ));
+                }
 
                 CSharpType csWrapperType = CSharpType.FromSymbol(context, item.Type);
 
@@ -199,6 +220,7 @@ namespace Reinterop
                 result.Init.Functions.Add(new(
                     CppName: $"{wrapperType.GetFullyQualifiedName()}::Property_get_NativeImplementation",
                     CppTypeSignature: $"void* (*)(void*)",
+                    CppTypeDefinitionsReferenced: new[] { wrapperType },
                     CSharpName: $"{baseName}Delegate",
                     CSharpContent:
                         $$"""
@@ -273,7 +295,7 @@ namespace Reinterop
 
             bool hasStructRewrite = false;
             string returnResult = $"return {returnType.GetConversionToInteropType(context, "result")};";
-            if (returnType.Kind == InteropTypeKind.BlittableStruct)
+            if (AbiType.Passing(returnType.Kind) == AbiTransfer.Indirect)
             {
                 CppType originalInteropReturnType = interopReturnType;
                 interopReturnType = CppType.Void;
@@ -286,7 +308,7 @@ namespace Reinterop
                 returnResult = "*pReturnValue = std::move(result);";
                 hasStructRewrite = true;
             }
-            else if (returnType.Kind == InteropTypeKind.Nullable && interopReturnType.Kind == InteropTypeKind.BlittableStruct)
+            else if (AbiType.Passing(returnType.Kind) == AbiTransfer.Optional && CppType.SupportsOptional(interopReturnType))
             {
                 CppType originalInteropReturnType = interopReturnType;
                 interopReturnType = CppType.UInt8;
@@ -303,7 +325,6 @@ namespace Reinterop
             var parameterList = parameters.Select(parameter => $"{parameter.InteropType.GetFullyQualifiedName()} {parameter.ParameterName}");
             var callParameterList = parameters.Where(parameter => parameter.CallSiteName.Length > 0).Select(parameter => parameter.Type.GetConversionFromInteropType(context, parameter.CallSiteName));
 
-            string parameterListString = string.Join(", ", parameterList.Concat(new[] {"void** reinteropException"}));
             string callParameterListString = string.Join(", ", callParameterList);
 
             string implementation;
@@ -333,23 +354,21 @@ namespace Reinterop
             }
 
             result.CppImplementationInvoker.Functions.Add(new(
-                Content:
+                Signature: new(name, interopReturnType.GetFullyQualifiedName(), parameterList.Concat(new[] { "void** reinteropException" }).ToArray()),
+                Body: !context.EmitNative ? string.Empty :
                     $$"""
-                    #if defined(_WIN32)
-                    __declspec(dllexport)
-                    #endif
-                    {{interopReturnType.GetFullyQualifiedName()}} {{name}}({{parameterListString}}) {
+                    {
                       try {
                         {{GenerationUtility.JoinAndIndent(new[] { getCallTarget }, "    ")}}
                         {{new[] { implementation }.JoinAndIndent("    ")}}
-                      } catch (::DotNet::Reinterop::ReinteropNativeException& e) {
-                        *reinteropException = ::DotNet::Reinterop::ObjectHandle(e.GetDotNetException().GetHandle()).Release();
+                      } catch ({{context.ReinteropNamespace}}::ReinteropNativeException& e) {
+                        *reinteropException = {{context.ReinteropNamespace}}::ObjectHandle(e.GetDotNetException().GetHandle()).Release();
                         {{returnDefault}}
                       } catch (std::exception& e) {
-                        *reinteropException = ::DotNet::Reinterop::ReinteropException(::DotNet::System::String(e.what())).GetHandle().Release();
+                        *reinteropException = {{context.ReinteropNamespace}}::ReinteropException({{context.SystemNamespace}}::String(e.what())).GetHandle().Release();
                         {{returnDefault}}
                       } catch (...) {
-                        *reinteropException = ::DotNet::Reinterop::ReinteropException(::DotNet::System::String("An unknown native exception occurred.")).GetHandle().Release();
+                        *reinteropException = {{context.ReinteropNamespace}}::ReinteropException({{context.SystemNamespace}}::String("An unknown native exception occurred.")).GetHandle().Release();
                         {{returnDefault}}
                       }                   
                     }
@@ -408,7 +427,7 @@ namespace Reinterop
             List<string> csImplementationLines = new List<string>();
             if (hasStructRewrite)
             {
-                csImplementationLines.Add($"var returnValue = new {csOriginalInteropReturnType.AsInteropTypeReturn().GetFullyQualifiedName()}();");
+                csImplementationLines.Add($"var returnValue = new {csOriginalInteropReturnType.GetFullyQualifiedName()}();");
             }
 
             if (csInteropReturnType.SpecialType == SpecialType.System_Void)

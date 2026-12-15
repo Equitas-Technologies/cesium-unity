@@ -8,20 +8,18 @@ This is a summary of the setup and workflows for developers who want to modify t
 ### Prerequisites
 
 * CMake v3.18 or later (the latest version is recommended)
-* [.NET SDK v9.0](https://dotnet.microsoft.com/en-us/download/dotnet/9.0)
+* [.NET SDK 10](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) matching [global.json](../global.json)
 * If you're using Visual Studio, you need Visual Studio 2022.
 * No matter what compiler you're using, it needs to have solid support for C++20.
 * Unity 2022.3+ (the latest version of the Unity 2022.3 LTS release is recommended)
 * On Windows, support for long file paths must be enabled, or you are likely to see build errors. See [Maximum Path Length Limitation](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation?tabs=registry#enable-long-paths-in-windows-10-version-1607-and-later).
 * For best JPEG-decoding performance, you must have [nasm](https://www.nasm.us/) installed so that CMake can find it. Everything will work fine without it, just slower.
 
-The built Cesium for Unity Assembly will run on much older versions of .NET, including the version of Mono included in Unity. However, these very recent versions are required for the C#<->C++ interop code generator (Reinterop). 
-
-**DO NOT** download .NET SDK v10.0 or later, or else Reinterop will not successfully build.
+Unity must be able to find the .NET SDK when building from source. Set `DOTNET_ROOT` or add `dotnet` to the Editor process's PATH. Projects using the released package do not need this SDK.
 
 To make sure things are set up correctly, open a command-prompt (PowerShell is a good choice on Windows) and run:
 
-* `dotnet --version` and verify that it reports 9.0
+* `dotnet --version` and verify that it matches the SDK feature band in `global.json` from the package directory
 * `cmake --version` and verify that it reports 3.18 or later
 
 ### Setting up the development environment
@@ -43,7 +41,7 @@ Be sure to also clone the submodules. If you forgot the `--recurse-submodules` o
 
 ## Reinterop {#reinterop-guide}
 
-Reinterop is a Roslyn (C# compiler) source generator that is automatically invoked by Unity while compiling the Cesium for Unity C# code, and generates C# <-> C++ interop layer.
+The Reinterop Roslyn analyzer generates C# wrappers and records which members the C++ bridge needs. After script compilation, Unity invokes the [standalone native generator](../ReinteropGenerate~/README.md) on the compiled assembly and its references. It checks the ABI before publishing the C++ bindings.
 
 To build Reinterop and publish it to Cesium for Unity's directory, run the following from the `Packages/com.cesium.unity` directory:
 
@@ -60,7 +58,7 @@ For more details, see the [Reinterop README](../Reinterop~/README.md).
 
 ## Build for the Editor
 
-To start the Cesium for Unity build process, open the `cesium-unity-samples` project in the Unity Editor. Unity will automatically compile the Cesium for Unity C# source code, invoking Reinterop along the way to generate the C# and C++ source code.
+To start the Cesium for Unity build process, open the `cesium-unity-samples` project in the Unity Editor. Unity will automatically compile the Cesium for Unity C# source code, then generate the Editor bindings after scripts reload.
 
 At this point, you can open the sample scene and you will see GameObjects with Cesium3DTileset and other Cesium behaviors attached to them. However, the Cesium functionality will not actually work yet. Instead, you'll see errors like this in the console:
 
@@ -94,20 +92,11 @@ Once this build/install completes, Cesium for Unity should work the next time Un
 > ```
 > IonTokenTroubleshootingWindowImpl.h:3:10: fatal error: 'DotNet/System/String.h' file not found
 > ```
-> Verify that Reinterop has generated the required `.cpp` and `.h` source files. These should be located in `com.cesium.unity/native~/Runtime/generated-Editor/` and `com.cesium.unity/native~/Editor/generated-Editor/`. 
-> If those directories are not present, you may force Reinterop to run by adding a comment or other minor change to `./Runtime/ConfigureReinterop.cs`
-and `./Editor/ConfigureReinterop.cs` . 
-> ```
-> cd cesium-unity-samples/Packages/com.cesium.unity
-> echo "" >> ./Runtime/ConfigureReinterop.cs
-> echo "" >> ./Editor/ConfigureReinterop.cs
-> ```
-> (Alternatively, one may open both `ConfigureReinterop.cs` files from within Unity or any text editor, make a whitespace or other minor change, and save the files.)
-> Once those changes have been saved, go back to the Unity editor. It should detect the file changes and cause Reinterop to generate the required C++ source files. 
+> Check for `native~/generated-Editor/src/initializeReinterop.cpp` and `native~/generated-Editor/include/DotNet`. Look for “Generated Reinterop bindings” in the Unity log. If generation failed, correct the reported error and recompile the scripts or [run the tool manually](../ReinteropGenerate~/README.md).
 
 ## Building and Running Games
 
-When you build and run a standalone game (i.e. with File -> Build Settings... or File -> Build and Run in the Unity Editor), Unity will automatically compile Cesium for Unity for the target platform. Then, by hooking into Unity build events, Cesium for Unity will build the corresponding native code for that platform by running CMake on the command-line. This can take a few minutes, and during that time Unity's progress bar will display a message stating the location of the build log file.
+When you build and run a standalone game (i.e. with File -> Build Settings... or File -> Build and Run in the Unity Editor), Unity will automatically compile Cesium for Unity for the target platform. Before CMake runs, the post-compilation hook generates C++ bindings from the player assembly once for all CPU architectures of that target. This can take a few minutes, and during that time Unity's progress bar will display a message stating the location of the build log file.
 
 For source builds, **Project Settings → Cesium Native Player** selects the
 native player profile. Set `CESIUM_NATIVE_PROFILE=Speed` or

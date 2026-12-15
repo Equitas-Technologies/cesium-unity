@@ -8,6 +8,7 @@
         }
 
         public CppType Type;
+        public int Alignment;
         public List<GeneratedCppDeclarationElement> Elements = new List<GeneratedCppDeclarationElement>();
 
         public void AddToHeaderFile(CppSourceFile headerFile)
@@ -34,7 +35,7 @@
             }
 
             ns.Members.Add($$"""
-                {{templateDeclaration}}{{GetTypeKind()}} {{Type.Name}}{{templateSpecialization}}{{GetSuffix()}} {
+                {{templateDeclaration}}{{GetTypeKind()}} {{(Alignment == 0 ? "" : $"alignas({Alignment}) ")}}{{Type.Name}}{{templateSpecialization}}{{GetSuffix()}} {
                   {{GetElements().JoinAndIndent("  ")}}
                 };
                 """);
@@ -52,9 +53,9 @@
                 element.AddIncludesToSet(includes);
             }
 
-            if (Type.Kind == InteropTypeKind.EnumFlags) {
-                // Enum flags will have an underlying type of uint32_t.
+            if (Type.EnumUnderlyingType != null)
                 includes.Add("<cstdint>");
+            if (Type.Kind == InteropTypeKind.EnumFlags) {
                 // We want to be able to create bitmasks with the enum flags. 
                 // This library lets us do that with enum classes.
                 includes.Add("<flags/flags.hpp>");
@@ -97,12 +98,7 @@
                 // TODO: report a compiler error instead.
                 return "";
 
-            if (Type.Kind == InteropTypeKind.EnumFlags) {
-                // TODO: What if the original C# enum was some other 
-                // integral type though?
-                return " : uint32_t";
-            } else
-                return "";
+            return Type.EnumUnderlyingType == null ? "" : " : " + Type.EnumUnderlyingType.GetFullyQualifiedName();
         }
 
         private IEnumerable<string> GetElements()

@@ -7,9 +7,20 @@ namespace Reinterop
     /// </summary>
     internal class CppGenerationContext
     {
-        public CppGenerationContext(Compilation compilation)
+        public CppGenerationContext(Compilation compilation, bool emitNative = false, IAssemblySymbol? bridgeAssembly = null)
         {
             this.Compilation = compilation;
+            this.BridgeAssembly = bridgeAssembly ?? compilation.Assembly;
+            EmitNative = emitNative;
+            CustomGenerators.Add(new CustomStringGenerator());
+            CustomGenerators.Add(new CustomDelegateGenerator());
+            CustomGenerators.Add(new CustomArrayGenerator());
+            Layouts = new ReferencedLayouts(compilation);
+            CanMeasurePrivateFields = compilation.GetTypeByMetadataName(BridgeAbi.UnityUnsafe)?
+                .GetMembers("GetFieldOffset").OfType<IMethodSymbol>().Any(m =>
+                    m.IsStatic && m.DeclaredAccessibility == Accessibility.Public &&
+                    m.ReturnType.SpecialType == SpecialType.System_Int32 && m.Parameters.Length == 1 &&
+                    m.Parameters[0].Type.ToDisplayString() == "System.Reflection.FieldInfo") == true;
         }
 
         /// <summary>
@@ -20,16 +31,19 @@ namespace Reinterop
         /// namespace will match the C# namespace.
         /// </summary>
         public string BaseNamespace = "DotNet";
-
-        /// <summary>
-        /// The directory in which to generate output C++ files.
-        /// </summary>
-        public string OutputDirectory = "generated";
+        public string ReinteropNamespace => CppObjectHandle.GetCppType(this).GetFullyQualifiedNamespace();
+        public string SystemNamespace => "::" + string.Join("::", Interop.BuildNamespace(BaseNamespace, "System"));
 
         /// <summary>
         /// The compilation for which we're generating C++ code.
         /// </summary>
         public Compilation Compilation;
+        // The initializer lives in the input assembly even during metadata reconstruction.
+        public IAssemblySymbol BridgeAssembly { get; }
+        public readonly bool EmitNative;
+        public readonly ReferencedLayouts Layouts;
+        public readonly bool CanMeasurePrivateFields;
+        public readonly BridgeAbi Abi = new();
 
         /// <summary>
         /// The name of the DLL or SO containing the C++ code.

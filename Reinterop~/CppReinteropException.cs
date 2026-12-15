@@ -37,17 +37,17 @@
                 $$"""
                 class ReinteropNativeException : public std::runtime_error {
                 public:
-                  ReinteropNativeException(const DotNet::System::Exception& exception);
-                  const ::DotNet::System::Exception& GetDotNetException() const;
+                  ReinteropNativeException(const {{context.SystemNamespace}}::Exception& exception);
+                  const {{context.SystemNamespace}}::Exception& GetDotNetException() const;
                 
                 private:
-                  ::DotNet::System::Exception _exception;
+                  {{context.SystemNamespace}}::Exception _exception;
                 };
                 """);
 
             headerFile.Includes.Add("<stdexcept>");
             
-            CppType exceptionType = new CppType(InteropTypeKind.ClassWrapper, new[] { "DotNet", "System" }, "Exception", null, 0);
+            CppType exceptionType = new CppType(InteropTypeKind.ClassWrapper, Interop.BuildNamespace(context.BaseNamespace, "System"), "Exception", null, 0);
             exceptionType.AddSourceIncludesToSet(headerFile.Includes);
 
             string sourcePath = Path.Combine("src", type.Name + ".cpp");
@@ -63,17 +63,17 @@
 
             type.AddSourceIncludesToSet(sourceFile.Includes);
 
-            CppType stringType = new CppType(InteropTypeKind.ClassWrapper, new[] { "DotNet", "System" }, "String", null, 0);
+            CppType stringType = new CppType(InteropTypeKind.ClassWrapper, Interop.BuildNamespace(context.BaseNamespace, "System"), "String", null, 0);
             stringType.AddSourceIncludesToSet(sourceFile.Includes);
 
             var sourceNamespace = sourceFile.GetNamespace(type.GetFullyQualifiedNamespace(false));
             sourceNamespace.Members.Add(
                 $$"""
-                ReinteropNativeException::ReinteropNativeException(const DotNet::System::Exception& exception)
+                ReinteropNativeException::ReinteropNativeException(const {{context.SystemNamespace}}::Exception& exception)
                     : std::runtime_error(exception.Message().ToStlString()),
                     _exception(exception) {}
                 
-                const ::DotNet::System::Exception& ReinteropNativeException::GetDotNetException() const {
+                const {{context.SystemNamespace}}::Exception& ReinteropNativeException::GetDotNetException() const {
                     return this->_exception;
                 }
                 """);

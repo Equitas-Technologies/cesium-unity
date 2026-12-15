@@ -3,17 +3,17 @@
 Reinterop generates C# and C++ code to allow a .NET library to be seamlessly used from C++ code.
 <!--! [TOC] -->
 
-**Note: Reinterop currently requires the latest preview version of Visual Studio 2022, because it uses C# 11 / .NET 7. However, the generated code can be used almost anywhere, including in Unity's version of Mono.**
+Use the SDK pinned in `global.json` to build the generator. It targets .NET Standard 2.0 and uses Roslyn 3.8 APIs. The [compiled bridge inspector](../ReinteropInspect~/README.md) reads the managed assembly and can compare it with the generated native initializer.
 
 To use it, create a C# project and add the following to its .csproj file, adjusting the path to Reinterop as necessary.
 
 ```xml
   <ItemGroup>
-      <ProjectReference Include="..\Reinterop\Reinterop.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+      <ProjectReference Include="..\Reinterop~\Reinterop.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 ```
 
-This configures Reinterop as a Roslyn Analyzer (actually an Incremental Source Generator), which means that Reinterop will run as part of the C# compiler (Roslyn) while it is compiling your project, giving it the power to inspect the code being compiled and to inject additional code for compilation.
+This configures Reinterop as a Roslyn source generator, which means that Reinterop will run as part of the C# compiler (Roslyn) while it is compiling your project, giving it the power to inspect the code being compiled and to inject additional code for compilation.
 
 Next, add a new source file to your project that looks like this:
 
@@ -36,14 +36,10 @@ namespace YourNamespace
 
 The name of the namespace and class shown here are not important, but the `[Reinterop]` attribute and the `ExposeToCPP` method name are. The attribute tells Reinterop to look in this class for a method with that name.
 
-The `ExposeToCPP` method acts like a bit of show-and-tell. It's never actually _executed_, but Reinterop makes every .NET type, method, property, etc. that is used in the method accessible from C++ by generating the necessary wrappers and interop code. The C# interop code is generated on the fly during compilation and automatically included in the build. The C++ code is written to a subdirectory called `generated` underneath the project directory. You can configure this by adding a file named `.globalconfig` to your project:
+The `ExposeToCPP` method acts like a bit of show-and-tell. It's never actually _executed_, but Reinterop makes every .NET type, method, property, etc. that is used in the method accessible from C++ by generating the necessary wrappers and interop code. The C# interop code is generated on the fly during compilation and automatically included in the build. After compilation, run the [standalone native generator](../ReinteropGenerate~/README.md) with the compiled assembly, its references and an explicit output directory. Unity source builds automate this step. Configure the namespace and native library in a `.globalconfig` file:
 
 ```conf
 is_global = true
-
-# The output path for generated C++ files.
-# If this is relative, it is relative to the project directory.
-cpp_output_path = ../CesiumForUnityNative/generated
 
 # The namespace with which to prefix all C# namespaces. For example, if this
 # property is set to "DotNet", then anything in the "System" namespaces in C#
@@ -107,7 +103,7 @@ Once you have the generated code, open your project's .csproj and comment-out th
 
 ```
   <!-- <ItemGroup>
-    <ProjectReference Include="..\Reinterop\Reinterop.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Reinterop~\Reinterop.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup> -->
 ```
 

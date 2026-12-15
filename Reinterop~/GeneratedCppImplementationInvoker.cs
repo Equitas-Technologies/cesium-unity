@@ -47,7 +47,7 @@
 
         private IEnumerable<string> GetFunctions()
         {
-            return Functions.Select(f => f.Content);
+            return Functions.Select(f => AbiExport.Prefix + f.Signature.Declaration + " " + f.Body);
         }
     }
 }

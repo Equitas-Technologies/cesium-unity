@@ -25,10 +25,14 @@ option(EDITOR "Whether to build with Editor support." ON)
 set(REINTEROP_GENERATED_DIRECTORY "generated-Editor" CACHE STRING "The subdirectory of each native library in which the Reinterop-generated code is found.")
 
 get_filename_component(REINTEROP_GENERATED_DIRECTORY "${REINTEROP_GENERATED_DIRECTORY}" ABSOLUTE)
-if(NOT EXISTS "${REINTEROP_GENERATED_DIRECTORY}/src/initializeReinterop.cpp" OR
-   NOT EXISTS "${REINTEROP_GENERATED_DIRECTORY}/include/DotNet/CesiumForUnity/Cesium3DTileset.h")
+include("${CMAKE_CURRENT_SOURCE_DIR}/CheckReinterop.cmake")
+reinterop_snapshot("${REINTEROP_GENERATED_DIRECTORY}" REINTEROP_SNAPSHOT)
+# Remove the old Unity WebGL include path before any subproject inherits it.
+list(REMOVE_ITEM CMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES "${REINTEROP_GENERATED_DIRECTORY}/include")
+if(NOT EXISTS "${REINTEROP_SNAPSHOT}/src/initializeReinterop.cpp" OR
+   NOT EXISTS "${REINTEROP_SNAPSHOT}/include/DotNet/CesiumForUnity/Cesium3DTileset.h")
   message(FATAL_ERROR "Missing generated Reinterop bindings in ${REINTEROP_GENERATED_DIRECTORY}. "
-    "Build Reinterop.dll and compile the Unity scripts for this target first, "
+    "Run ReinteropGenerate on the compiled Unity assembly for this target first, "
     "or set REINTEROP_GENERATED_DIRECTORY to their generated directory.")
 endif()
 
@@ -177,16 +181,19 @@ add_library(enum-flags INTERFACE ${ENUM_FLAGS_HEADERS})
 get_filename_component(toolchainFile "${CMAKE_TOOLCHAIN_FILE}" NAME)
 if(toolchainFile STREQUAL "Emscripten.cmake")
     set(CESIUM_TARGET_WASM ON)
+    list(APPEND CMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES "${REINTEROP_SNAPSHOT}/include")
 endif()
 
-file(GLOB_RECURSE CESIUMFORUNITYNATIVE_SOURCES CONFIGURE_DEPENDS src/Runtime/*.cpp ${REINTEROP_GENERATED_DIRECTORY}/src/*.cpp)
-file(GLOB_RECURSE CESIUMFORUNITYNATIVE_HEADERS CONFIGURE_DEPENDS src/Runtime/*.h ${REINTEROP_GENERATED_DIRECTORY}/src/*.h)
+file(GLOB_RECURSE CESIUMFORUNITYNATIVE_SOURCES CONFIGURE_DEPENDS src/Runtime/*.cpp ${REINTEROP_SNAPSHOT}/src/*.cpp)
+file(GLOB_RECURSE CESIUMFORUNITYNATIVE_HEADERS CONFIGURE_DEPENDS src/Runtime/*.h ${REINTEROP_SNAPSHOT}/src/*.h)
 
 if (CMAKE_SYSTEM_NAME MATCHES "^(iOS|visionOS)$" OR CESIUM_TARGET_WASM)
     add_library(CesiumForUnityNative STATIC)
 else()
     add_library(CesiumForUnityNative SHARED)
 endif()
+
+reinterop_guard_publication(CesiumForUnityNative "${REINTEROP_SNAPSHOT_GENERATION}")
 
 target_sources(
   CesiumForUnityNative
@@ -199,8 +206,8 @@ target_include_directories(
   CesiumForUnityNative
     PRIVATE
         src/Runtime
-        ${REINTEROP_GENERATED_DIRECTORY}/src
-        ${REINTEROP_GENERATED_DIRECTORY}/include
+        ${REINTEROP_SNAPSHOT}/src
+        ${REINTEROP_SNAPSHOT}/include
         # tidy-html5 doesn't use target_include_directories, so add it manually
         extern/tidy-html5/include
         # same with enum-flags
@@ -365,6 +372,8 @@ if(CESIUM_UNITY_TESTS OR (CESIUM_TARGET_WASM AND "$ENV{CESIUM_WEB_SMOKE}" STREQU
 endif()
 
 if(CESIUM_UNITY_TESTS)
+  add_test(NAME ReinteropIncrementalPublication
+    COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/TestPublication.cmake")
   add_executable(TestWorker tests/Worker.cpp)
   target_compile_features(TestWorker PRIVATE cxx_std_20)
   target_include_directories(TestWorker PRIVATE src/Runtime extern/cesium-native/CesiumNativeTests/include)

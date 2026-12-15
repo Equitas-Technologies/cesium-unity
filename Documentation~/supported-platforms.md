@@ -83,8 +83,7 @@ The basic steps are as follows:
 2. Add the new platform to the list of `SupportedPlatforms` near the top of [Build~/Package.cs](https://github.com/CesiumGS/cesium-unity/blob/main/Build~/Package.cs). This is the name that is used to refer to the platform on the command-line.
 3. Add new code to the `Run` method in that same file to launch Unity and build it for the new platform. Copy an existing platform and modify it as appropriate.
 4. Add a new function for your platform to [Editor/BuildCesiumForUnity.cs](https://github.com/CesiumGS/cesium-unity/blob/main/Editor/BuildCesiumForUnity.cs), again copying an existing platform as appropriate.
-5. The hardest part: Modify [Editor/CompileCesiumForUnityNative.cs](https://github.com/CesiumGS/cesium-unity/blob/main/Editor/CompileCesiumForUnityNative.cs) to teach it how to compile the native code for your platform. Again, it's usually easiest to start with a similar platform, copy it, and modify as appropriate.
-6. Modify the two `ConfigureReinterop.cs` files, adding a new `#if`-protected `CppOutputPath` for your platform. Here the `UNITY_*` symbols must match the names Unity uses for the platform.
+5. The hardest part: Modify [Editor/CompileCesiumForUnityNative.cs](https://github.com/CesiumGS/cesium-unity/blob/main/Editor/CompileCesiumForUnityNative.cs) to teach it how to compile the native code for your platform. Again, it's usually easiest to start with a similar platform, copy it, and modify as appropriate. The name returned by `GetDirectoryNameForPlatform` also selects the `native~/generated-<name>` directory, where [ReinteropGenerate](https://github.com/CesiumGS/cesium-unity/blob/main/ReinteropGenerate~/README.md) publishes the bindings for that player build.
 
 If all that works flawlessly (good luck!) you will be able to build a player for your new platform from the Editor UI, and it will build the native code to go with it. You can also build from the command-line by running something like:
 

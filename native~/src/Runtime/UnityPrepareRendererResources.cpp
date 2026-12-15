@@ -114,14 +114,12 @@ static const CesiumGltf::MaterialPBRMetallicRoughness
 
 namespace {
 
-template <typename TIndex>
-std::vector<TIndex> generateIndices(const int32_t count) {
-  std::vector<TIndex> syntheticIndexBuffer(count);
-  for (int64_t i = 0; i < count; ++i) {
-    syntheticIndexBuffer[i] = static_cast<TIndex>(i);
-  }
-  return syntheticIndexBuffer;
-}
+// Non-indexed primitives need no temporary allocation.
+struct SequentialIndices {
+  int32_t count;
+  int32_t size() const { return count; }
+  int32_t operator[](int32_t i) const { return i; }
+};
 
 void writeTexCoord(
     uint8_t* pWritePos,
@@ -544,7 +542,9 @@ void loadPrimitive(
   default:
     return;
   }
-  if (!validIndices(indicesView, positionView.size(), groupSize))
+  // Reject incomplete primitives before scanning texture coordinates.
+  if (!validIndexCount(indicesView.size(), groupSize) ||
+      !fitsMeshBuffer(indicesView.size(), sizeof(TIndex)))
     return;
   const int32_t indexCount = int32_t(indicesView.size());
 
@@ -588,13 +588,6 @@ void loadPrimitive(
         IndexFormat::UInt32,
         positionView);
     return;
-  }
-
-  TIndex* indices =
-      static_cast<TIndex*>(writer.setIndexBuffer(indexCount, indexFormat));
-
-  for (int64_t i = 0; i < indicesView.size(); ++i) {
-    indices[i] = indicesView[i];
   }
 
   // Max attribute count supported by Unity, see VertexAttribute.
@@ -733,13 +726,6 @@ void loadPrimitive(
     ++numberOfAttributes;
   }
 
-  int32_t vertexCount = computeFlatNormals
-                            ? indexCount
-                            : static_cast<int32_t>(positionView.size());
-  uint8_t* pBufferStart =
-      writer.setVertexBuffer(vertexCount, descriptor, numberOfAttributes);
-  uint8_t* pWritePos = pBufferStart;
-
   // Since the vertex buffer is dynamically interleaved, we don't have a
   // convenient struct to represent the vertex data.
   // The vertex layout will be as follows:
@@ -768,6 +754,24 @@ void loadPrimitive(
   for (int i = 0; i < numTexCoords; ++i) {
     stride += texCoordSizes[i];
   }
+
+  const int64_t outputCount =
+      computeFlatNormals ? indexCount : positionView.size();
+  if (!fitsMeshBuffer(outputCount, stride) ||
+      !validIndices(indicesView, positionView.size(), groupSize))
+    return;
+
+  const int32_t vertexCount = static_cast<int32_t>(outputCount);
+  TIndex* indices =
+      static_cast<TIndex*>(writer.setIndexBuffer(indexCount, indexFormat));
+
+  for (int64_t i = 0; i < indicesView.size(); ++i) {
+    indices[i] = indicesView[i];
+  }
+
+  uint8_t* pBufferStart =
+      writer.setVertexBuffer(vertexCount, descriptor, numberOfAttributes);
+  uint8_t* pWritePos = pBufferStart;
 
   if (computeFlatNormals) {
     ::computeFlatNormals(
@@ -992,7 +996,7 @@ void populateMeshData(
                 mesh,
                 primitive,
                 transform,
-                generateIndices<std::uint32_t>(indexCount),
+                SequentialIndices{indexCount},
                 UnityEngine::Rendering::IndexFormat::UInt32,
                 positionView);
           } else {
@@ -1005,7 +1009,7 @@ void populateMeshData(
                 mesh,
                 primitive,
                 transform,
-                generateIndices<std::uint16_t>(indexCount),
+                SequentialIndices{indexCount},
                 UnityEngine::Rendering::IndexFormat::UInt16,
                 positionView);
           }

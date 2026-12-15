@@ -18,14 +18,33 @@ namespace CesiumForUnity
     {
         public static void CompileForEditorAndExit()
         {
+            CompilationPipeline.assemblyCompilationFinished += CheckEditorCompilation;
             CompilationPipeline.compilationFinished += OnEditorCompilationFinished;
             CompilationPipeline.RequestScriptCompilation(RequestScriptCompilationOptions.CleanBuildCache);
         }
 
+        private static bool compilationFailed;
+
+        private static void CheckEditorCompilation(string path, CompilerMessage[] messages)
+        {
+            compilationFailed |= messages.Any(m => m.type == CompilerMessageType.Error);
+        }
+
         private static void OnEditorCompilationFinished(object o)
         {
+            CompilationPipeline.assemblyCompilationFinished -= CheckEditorCompilation;
             CompilationPipeline.compilationFinished -= OnEditorCompilationFinished;
-            EditorApplication.Exit(0);
+            try
+            {
+                if (!compilationFailed)
+                    CompileCesiumForUnityNative.GenerateEditorBindings();
+                EditorApplication.Exit(compilationFailed ? 1 : 0);
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                EditorApplication.Exit(1);
+            }
         }
 
         public static void CompileForAndroidAndExit()

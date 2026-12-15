@@ -80,7 +80,9 @@ void UnityAssetRequest::start() {
   this->_completedCallback = System::Action1<UnityEngine::AsyncOperation>(
       [handler = std::move(handler), thiz = this->shared_from_this(), op](
           const UnityEngine::AsyncOperation& operation) mutable {
-        ScopeGuard disposeHandler{[&handler]() { handler.Dispose(); }};
+        // Disposing the delegate can destroy its captures immediately.
+        // Keep the handler alive independently until the response is copied.
+        ScopeGuard disposeHandler{[handler]() { handler.Dispose(); }};
 
         State expected = State::Pending;
         if (thiz->_state.compare_exchange_strong(expected, State::Completed)) {
@@ -105,9 +107,9 @@ void UnityAssetRequest::start() {
 
         // Clean up this delegate immediately. Otherwise, this function would
         // not be disposed until the finalizer runs.
-        op.remove_completed(thiz->_completedCallback);
-        thiz->_completedCallback.Dispose();
-        thiz->_completedCallback = nullptr;
+        auto callback = std::move(thiz->_completedCallback);
+        op.remove_completed(callback);
+        callback.Dispose();
       });
 
   op.add_completed(this->_completedCallback);
@@ -208,8 +210,12 @@ UnityWebRequestAssetAccessor::get(
 
   // Sadly, Unity requires us to call this from the main thread.
   return asyncSystem.runInMainThread([asyncSystem, url, headers, thiz]() {
-    UnityEngine::Networking::UnityWebRequest request =
-        UnityEngine::Networking::UnityWebRequest::Get(System::String(url));
+    // start() supplies the sole download handler for every request.
+    UnityEngine::Networking::UnityWebRequest request(
+        System::String(url),
+        System::String("GET"),
+        nullptr,
+        nullptr);
 
     HttpHeaders requestHeaders = thiz->_cesiumRequestHeaders;
     for (const auto& header : headers) {
@@ -284,14 +290,13 @@ UnityWebRequestAssetAccessor::request(
   // Sadly, Unity requires us to call this from the main thread.
   return asyncSystem.runInMainThread(
       [asyncSystem, url, verb, headers, payloadBytes, thiz]() {
-        DotNet::CesiumForUnity::NativeDownloadHandler downloadHandler{};
         UnityEngine::Networking::UploadHandlerRaw uploadHandler(
             payloadBytes,
             true);
         UnityEngine::Networking::UnityWebRequest request(
             System::String(url),
             System::String(verb),
-            downloadHandler,
+            nullptr,
             uploadHandler);
 
         HttpHeaders requestHeaders = thiz->_cesiumRequestHeaders;

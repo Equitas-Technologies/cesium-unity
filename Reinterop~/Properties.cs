@@ -8,18 +8,9 @@ namespace Reinterop
         {
             foreach (IPropertySymbol property in currentItem.Properties)
             {
-                GenerateSingleProperty(context, mainItem, result, property);
+                foreach (var method in currentItem.Accessors(property))
+                    GenerateSingleMethod(context, mainItem, result, property, method);
             }
-        }
-
-        private static void GenerateSingleProperty(CppGenerationContext context, TypeToGenerate item, GeneratedResult result, IPropertySymbol property)
-        {
-            if (property.GetMethod != null)
-                GenerateSingleMethod(context, item, result, property, property.GetMethod);
-
-            // TODO: support element setters (i.e. obj[0] = x)
-            if (property.SetMethod != null && !property.IsIndexer)
-                GenerateSingleMethod(context, item, result, property, property.SetMethod);
         }
 
         private static void GenerateSingleMethod(CppGenerationContext context, TypeToGenerate item, GeneratedResult result, IPropertySymbol property, IMethodSymbol method)
@@ -48,6 +39,19 @@ namespace Reinterop
             // Add a parameter in which to return the exception, if there is one.
             interopParameters = interopParameters.Concat(new[] { (ParameterName: "reinteropException", CallSiteName: "", Type: CppType.VoidPointerPointer, InteropType: CppType.VoidPointerPointer) });
 
+            // The static field should be initialized at startup.
+            var (csName, csContent) = Interop.CreateCSharpDelegateInit(context, item.Type, method, $"Property_{method.Name}");
+            init.Functions.Add(new(
+                CppName: $"{definition.Type.GetFullyQualifiedName()}::Property_{method.Name}",
+                CppTypeSignature: $"{interopReturnType.GetFullyQualifiedName()} (*)({string.Join(", ", interopParameters.Select(parameter => parameter.InteropType.GetFullyQualifiedName()))})",
+                CppTypeDefinitionsReferenced: new[] { definition.Type },
+                CppTypeDeclarationsReferenced: new[] { interopReturnType }.Concat(parameters.Select(parameter => parameter.Type)),
+                CSharpName: csName,
+                CSharpContent: csContent
+            ));
+            if (!context.EmitNative)
+                return;
+
             var interopParameterStrings = interopParameters.Select(parameter => $"{parameter.InteropType.GetFullyQualifiedName()} {parameter.ParameterName}");
 
             // A private, static field of function pointer type that will call
@@ -63,16 +67,6 @@ namespace Reinterop
                 TypeDeclarationsReferenced: new[] { interopReturnType }.Concat(parameters.Select(parameter => parameter.InteropType))
             ));
 
-            // The static field should be initialized at startup.
-            var (csName, csContent) = Interop.CreateCSharpDelegateInit(context, item.Type, method, $"Property_{method.Name}");
-            init.Functions.Add(new(
-                CppName: $"{definition.Type.GetFullyQualifiedName()}::Property_{method.Name}",
-                CppTypeSignature: $"{interopReturnType.GetFullyQualifiedName()} (*)({string.Join(", ", interopParameters.Select(parameter => parameter.InteropType.GetFullyQualifiedName()))})",
-                CppTypeDefinitionsReferenced: new[] { definition.Type },
-                CppTypeDeclarationsReferenced: new[] { interopReturnType }.Concat(parameters.Select(parameter => parameter.Type)),
-                CSharpName: csName,
-                CSharpContent: csContent
-            ));
 
             string modifiers = "";
             string afterModifiers = "";
@@ -110,7 +104,7 @@ namespace Reinterop
                             void* reinteropException = nullptr;
                             Property_{{method.Name}}({{string.Join(", ", parameterPassStrings)}});
                             if (reinteropException != nullptr)
-                                throw Reinterop::ReinteropNativeException(::DotNet::System::Exception(::DotNet::Reinterop::ObjectHandle(reinteropException)));
+                                throw {{context.ReinteropNamespace}}::ReinteropNativeException({{context.SystemNamespace}}::Exception({{context.ReinteropNamespace}}::ObjectHandle(reinteropException)));
                         }
                         """,
                     TypeDefinitionsReferenced: new[]
@@ -125,7 +119,17 @@ namespace Reinterop
             else
             {
                 string[] invocation = new[] { $"auto result = Property_{method.Name}({string.Join(", ", parameterPassStrings)});" };
-                if (hasStructRewrite)
+                string converted = returnType.GetConversionFromInteropType(context, "result");
+                if (hasStructRewrite && returnType.Kind == InteropTypeKind.Nullable)
+                {
+                    invocation = new[]
+                    {
+                        $"{returnType.GenericArguments.First().GetFullyQualifiedName()} result;",
+                        $"std::uint8_t resultIsValid = Property_{method.Name}({string.Join(", ", parameterPassStrings)});"
+                    };
+                    converted = $"resultIsValid ? std::make_optional(std::move({converted})) : std::nullopt";
+                }
+                else if (hasStructRewrite)
                 {
                     invocation = new[]
                     {
@@ -140,8 +144,8 @@ namespace Reinterop
                             void* reinteropException = nullptr;
                             {{GenerationUtility.JoinAndIndent(invocation, "    ")}}
                             if (reinteropException != nullptr)
-                                throw Reinterop::ReinteropNativeException(::DotNet::System::Exception(::DotNet::Reinterop::ObjectHandle(reinteropException)));
-                            return {{returnType.GetConversionFromInteropType(context, "result")}};
+                                throw {{context.ReinteropNamespace}}::ReinteropNativeException({{context.SystemNamespace}}::Exception({{context.ReinteropNamespace}}::ObjectHandle(reinteropException)));
+                            return {{converted}};
                         }
                         """,
                     TypeDefinitionsReferenced: new[]

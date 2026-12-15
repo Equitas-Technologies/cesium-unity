@@ -1,16 +1,24 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace CesiumForUnityNative {
+// Unity's raw byte views have signed 32-bit lengths. Validate each
+// destination independently, before narrowing counts or allocating.
+inline bool fitsMeshBuffer(int64_t count, std::size_t stride) {
+  return count > 0 && stride > 0 && uint64_t(count) <= INT32_MAX / stride;
+}
+
+inline bool validIndexCount(int64_t count, int groupSize) {
+  return count > 0 && count <= INT32_MAX && groupSize > 0 &&
+         count % groupSize == 0;
+}
+
 template <typename Indices>
 bool validIndices(const Indices& indices, int64_t positions, int groupSize) {
-  // Both Unity's raw byte views and the buffered Web path must fit. The
-  // largest vertex has position, normal, color and eight float2 UVs.
-  constexpr int maxVertices = INT32_MAX / (12 + 12 + 4 + 8 * 8);
   const auto count = indices.size();
-  if (positions <= 0 || positions > maxVertices || count <= 0 ||
-      count > maxVertices || count % groupSize != 0)
+  if (positions <= 0 || !validIndexCount(count, groupSize))
     return false;
 
   for (int32_t i = 0; i < count; ++i) {

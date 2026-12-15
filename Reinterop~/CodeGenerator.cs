@@ -1,5 +1,4 @@
 ﻿using Microsoft.CodeAnalysis;
-using System.Collections.Immutable;
 using System.Text;
 
 namespace Reinterop
@@ -30,6 +29,8 @@ namespace Reinterop
                 result = customGenerator.Generate(this.Options, item, result);
             }
 
+            if (result != null)
+                Options.Abi.Add(Options, item, result);
             return result;
         }
 
@@ -37,10 +38,14 @@ namespace Reinterop
         {
             GeneratedResult result = new GeneratedResult(itemType);
 
-            Interop.GenerateForType(this.Options, item, result);
-            CppHandleManagement.Generate(this.Options, item, result);
+            if (Options.EmitNative)
+            {
+                Interop.GenerateForType(this.Options, item, result);
+                CppHandleManagement.Generate(this.Options, item, result);
+            }
             Constructors.Generate(this.Options, item, result);
-            Casts.Generate(this.Options, item, result);
+            if (Options.EmitNative)
+                Casts.Generate(this.Options, item, result);
 
             // Generate properties and methods throughout the whole inheritance hierarchy.
             TypeToGenerate? current = item;
@@ -72,18 +77,25 @@ namespace Reinterop
         {
             GeneratedResult result = new GeneratedResult(itemType);
 
+            if (!Options.EmitNative) return result;
             foreach (IFieldSymbol enumValue in item.EnumValues)
             {
-                result.CppDeclaration.Elements.Add(new(Content: $"{enumValue.Name} = {enumValue.ConstantValue},"));
+                string literal = enumValue.ConstantValue switch
+                {
+                    ulong u => u.ToString(System.Globalization.CultureInfo.InvariantCulture) + "ULL",
+                    long l when l == long.MinValue => "(-9223372036854775807LL - 1)",
+                    _ => Convert.ToString(enumValue.ConstantValue, System.Globalization.CultureInfo.InvariantCulture)
+                };
+                result.CppDeclaration.Elements.Add(new(Content: $"{enumValue.Name} = {literal},"));
             }
 
             return result;
         }
 
-        public static void WriteCSharpCode(GeneratorExecutionContext context, CppGenerationContext cppContext, IEnumerable<GeneratedResult?> results)
+        public static IEnumerable<(string Hint, string Content)> ManagedSources(CppGenerationContext cppContext, IEnumerable<GeneratedResult?> results)
         {
             GeneratedInit combinedInit = GeneratedInit.Merge(results.Select(result => result == null ? new GeneratedInit() : result.Init));
-            context.AddSource("ReinteropInitializer", combinedInit.ToCSharpSourceFileString(cppContext));
+            yield return ("ReinteropInitializer", combinedInit.ToCSharpSourceFileString(cppContext));
 
             foreach (GeneratedResult? result in results)
             {
@@ -94,106 +106,14 @@ namespace Reinterop
                 if (partialMethods == null || partialMethods.Methods.Count == 0)
                     continue;
 
-                context.AddSource(partialMethods.Type.Name + "-generated", partialMethods.ToSourceFileString());
+                string identity = partialMethods.Type.Symbol!.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                using var sha = System.Security.Cryptography.SHA256.Create();
+                string digest = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(identity))).Replace("-", "");
+                string prefix = new string(partialMethods.Type.Symbol.Name.Take(32)
+                    .Select(c => c <= 127 && char.IsLetterOrDigit(c) ? c : '_').ToArray());
+                string hint = prefix + "-" + digest;
+                yield return ("Reinterop-" + hint, partialMethods.ToSourceFileString());
             }
-        }
-
-        public IEnumerable<CppSourceFile> DistributeToSourceFiles(IEnumerable<GeneratedResult?> generatedResults)
-        {
-            // Don't emit C++ code if the C# code has compiler errors.
-            Dictionary<string, CppSourceFile> sourceFiles = new Dictionary<string, CppSourceFile>();
-
-            // Create source files for the standard types.
-            CppObjectHandle.Generate(this.Options, sourceFiles);
-            CppReinteropException.Generate(this.Options, sourceFiles);
-
-            // Create source files for the generated types.
-            foreach (GeneratedResult? generated in generatedResults)
-            {
-                if (generated == null)
-                    continue;
-
-                CppType declarationType = generated.CppDeclaration.Type;
-                string headerPath = Path.Combine(new string[] { "include" }.Concat(declarationType.Namespaces).ToArray());
-                headerPath = Path.Combine(headerPath, declarationType.Name + ".h");
-
-                CppSourceFile? headerFile = null;
-                if (!sourceFiles.TryGetValue(headerPath, out headerFile))
-                {
-                    headerFile = new CppSourceFile();
-                    headerFile.IsHeaderFile = true;
-                    headerFile.Filename = headerPath;
-                    sourceFiles.Add(headerPath, headerFile);
-                }
-
-                generated.CppDeclaration.AddToHeaderFile(headerFile);
-
-                CppType definitionType = generated.CppDefinition.Type;
-                string sourcePath = Path.Combine(new string[] { "src" }.Concat(declarationType.Namespaces).ToArray());
-                sourcePath = Path.Combine(sourcePath, generated.CppDefinition.Type.Name + ".cpp");
-
-                CppSourceFile? sourceFile = null;
-                if (!sourceFiles.TryGetValue(sourcePath, out sourceFile))
-                {
-                    sourceFile = new CppSourceFile();
-                    sourceFile.IsHeaderFile = false;
-                    sourceFile.Filename = sourcePath;
-                    sourceFiles.Add(sourcePath, sourceFile);
-                }
-
-                generated.CppDefinition.AddToSourceFile(sourceFile);
-
-                if (generated.CppImplementationInvoker != null)
-                    generated.CppImplementationInvoker.AddToSourceFile(sourceFile);
-            }
-
-            // Create source files for the initialization process.
-            GeneratedInit init = GeneratedInit.Merge(generatedResults.Select(result => result == null ? new GeneratedInit() : result.Init));
-            init.GenerateCpp(this.Options, sourceFiles);
-
-            // Read the previous inventory, and delete any files that don't exist in the new one.
-            Directory.CreateDirectory(this.Options.OutputDirectory);
-            using (FileStream f = File.Open(Path.Combine(this.Options.OutputDirectory, "reinterop-inventory.txt"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
-            {
-                f.Seek(0, SeekOrigin.Begin);
-
-                // Create an inventory of all the files to be written. Sorted. Use forward slashes.
-                string[] files = sourceFiles.Values.Select(f => f.Filename.Replace("\\", "/")).ToArray();
-                Array.Sort(files);
-
-                string[] previousInventory;
-                using (StreamReader reader = new StreamReader(f, Encoding.UTF8, false, 16384, true))
-                {
-                    string previousInventoryText = reader.ReadToEnd();
-                    previousInventory = previousInventoryText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                    foreach (string inventoryItem in previousInventory)
-                    {
-                        if (Array.BinarySearch(files, inventoryItem) < 0)
-                        {
-                            try
-                            {
-                                File.Delete(Path.Combine(Options.OutputDirectory, inventoryItem));
-                            }
-                            catch (Exception)
-                            {
-                            }
-                        }
-                    }
-                }
-
-                if (previousInventory.Length != files.Length || !previousInventory.SequenceEqual(files))
-                {
-                    f.Seek(0, SeekOrigin.Begin);
-                    f.SetLength(0);
-
-                    using (StreamWriter writer = new StreamWriter(f))
-                    {
-                        writer.Write(string.Join(Environment.NewLine, files));
-                    }
-                }
-            }
-
-            return sourceFiles.Values;
         }
     }
 }

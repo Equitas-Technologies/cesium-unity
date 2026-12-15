@@ -46,9 +46,8 @@ namespace Reinterop
             // TODO: support structs
             string kind = "class";
 
-            string interopPrefix = Type.GetFullyQualifiedName().Replace(".", "_");
-            if (!string.IsNullOrEmpty(this.Type.Context.BaseNamespace))
-                interopPrefix = this.Type.Context.BaseNamespace + "_" + interopPrefix;
+            string interopPrefix = CppType.FromCSharp(Type.Context, Type.Symbol)
+                .GetFullyQualifiedName(false).Replace("::", "_");
 
             if (needsInstance)
             {
@@ -67,7 +66,21 @@ namespace Reinterop
                             {
                                 public ImplementationHandle({{Type.Symbol.Name}} managed) : base(true)
                                 {
-                                    SetHandle({{interopPrefix}}_CreateImplementation(Reinterop.ObjectHandleUtility.CreateHandle(managed)));
+                                    IntPtr owner = Reinterop.ObjectHandleUtility.CreateHandle(managed);
+                                    try
+                                    {
+                                        IntPtr exception;
+                                        SetHandle({{interopPrefix}}_CreateImplementation(ref owner, out exception));
+                                        if (exception != IntPtr.Zero)
+                                            throw (Exception)Reinterop.ObjectHandleUtility.GetObjectAndFreeHandle(exception);
+                                        if (IsInvalid)
+                                            throw new InvalidOperationException("Native construction failed.");
+                                    }
+                                    finally
+                                    {
+                                        // Native code clears owner as soon as it takes ownership.
+                                        Reinterop.ObjectHandleUtility.FreeHandle(owner);
+                                    }
                                 }
                     
                                 [ReliabilityContract(Consistency.WillNotCorruptState, Cer.Success)]

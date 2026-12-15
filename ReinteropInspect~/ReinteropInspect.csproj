@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Unity loads Reinterop as a single analyzer. Share code without
+         requiring another assembly in Unity's compiler load context. -->
+    <Compile Include="../Reinterop~/AbiContract.cs;../Reinterop~/InteropTypeKind.cs;../Reinterop~/MetadataLayouts.cs;../Reinterop~/ContractEncoding.cs" />
+    <InternalsVisibleTo Include="ReinteropTests" />
+  </ItemGroup>
+</Project>

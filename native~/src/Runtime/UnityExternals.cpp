@@ -25,6 +25,8 @@
 #include <DotNet/UnityEngine/SceneManagement/SceneManager.h>
 
 #if UNITY_EDITOR
+#include "AuthorizeToken.h"
+
 #include <DotNet/CesiumForUnity/CesiumIonServerManager.h>
 #include <DotNet/CesiumForUnity/CesiumIonSession.h>
 #include <DotNet/System/AppDomain.h>
@@ -175,6 +177,10 @@ void shutdownExternals() {
       asyncSystem->dispatchMainThreadTasks();
     }
   }
+
+  // IsBusy does not track token edits. The next domain cannot wait for
+  // continuations on the async system we are about to discard.
+  resetTokenAuthorizations();
 #endif
 
   pWebRequestAccessor.reset();

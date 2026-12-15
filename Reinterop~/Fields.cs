@@ -1,7 +1,4 @@
 ﻿using Microsoft.CodeAnalysis;
-using System.Collections.Immutable;
-using System.Reflection.Metadata;
-using System.Text.RegularExpressions;
 
 namespace Reinterop
 {
@@ -13,7 +10,7 @@ namespace Reinterop
             {
                 // For blittable value types, include every field (not just the used ones).
                 // But don't generate fields for base classes.
-                if (mainItem == currentItem)
+                if (context.EmitNative && mainItem == currentItem)
                     GenerateEveryField(context, mainItem, result);
             }
             else
@@ -25,28 +22,16 @@ namespace Reinterop
 
         private static void GenerateEveryField(CppGenerationContext context, TypeToGenerate item, GeneratedResult result)
         {
-            ImmutableArray<ISymbol> members = item.Type.GetMembers();
-            foreach (ISymbol member in members)
-            {
-                IFieldSymbol? field = member as IFieldSymbol;
-                if (field == null)
-                    continue;
-
-                GenerateField(context, item, field, result);
-            }
+            // Color32 overlays a private word on its public RGBA bytes.
+            // Emit only the channels but retain the word's alignment.
+            if (BridgeAbi.IsColor32(item.Type))
+                result.CppDeclaration.Alignment = 4;
+            foreach (var field in BridgeAbi.Fields(item.Type))
+                GenerateField(context, field, result);
         }
 
-        private static void GenerateField(CppGenerationContext context, TypeToGenerate item, IFieldSymbol field, GeneratedResult result)
+        private static void GenerateField(CppGenerationContext context, IFieldSymbol field, GeneratedResult result)
         {
-            // Skip static fields
-            // TODO: Implement these as functions that call into the C#?
-            if (field.IsStatic)
-                return;
-                
-            // Skip any fields with an "Ignore" attribute.
-            if (field.GetAttributes().Where(attrib => attrib.AttributeClass != null && (attrib.AttributeClass.Name == "IgnoreAttribute")).Any())
-                return;
-
             string fieldName = CSharpTypeUtility.GetFieldName(field);
             bool isPrivate = CSharpTypeUtility.GetFieldIsPrivate(field);
 
@@ -101,25 +86,6 @@ namespace Reinterop
             var interopGetParameters = getParameters.Select(parameter => $"{parameter.InteropType.GetFullyQualifiedName()} {parameter.ParameterName}");
             var interopGetParametersCall = getParameters.Select(parameter => parameter.Type.GetConversionToInteropType(context, parameter.CallSiteName));
 
-            // Add the static fields for the get/set functions
-            declaration.Elements.Add(new(
-                Content: $"static {getInteropType.GetFullyQualifiedName()} (*Field_get_{field.Name})({string.Join(", ", interopGetParameters)});",
-                IsPrivate: true,
-                TypeDeclarationsReferenced: new[] { getInteropType }));
-            definition.Elements.Add(new(
-                Content: $"{getInteropType.GetFullyQualifiedName()} (*{definition.Type.GetFullyQualifiedName(false)}::Field_get_{field.Name})({string.Join(", ", interopGetParameters)}) = nullptr;",
-                TypeDeclarationsReferenced: new[] { getInteropType }
-            ));
-
-            declaration.Elements.Add(new(
-                Content: $"static void (*Field_set_{field.Name})({interopSetParameters});",
-                IsPrivate: true,
-                TypeDeclarationsReferenced: new[] { setInteropType }));
-            definition.Elements.Add(new(
-                Content: $"void (*{definition.Type.GetFullyQualifiedName(false)}::Field_set_{field.Name})({interopSetParameters}) = nullptr;",
-                TypeDeclarationsReferenced: new[] { setInteropType }
-            ));
-
             // Initialize the fields at startup
             var (csName, csContent) = Interop.CreateCSharpDelegateInit(context, item.Type, field, isGet: true);
             init.Functions.Add(new(
@@ -131,32 +97,64 @@ namespace Reinterop
                 CSharpContent: csContent
             ));
 
-            (csName, csContent) = Interop.CreateCSharpDelegateInit(context, item.Type, field, isGet: false);
-            init.Functions.Add(new(
-                CppName: $"{definition.Type.GetFullyQualifiedName()}::Field_set_{field.Name}",
-                CppTypeSignature: $"void (*)({interopSetParameters})",
-                CppTypeDefinitionsReferenced: new[] { definition.Type },
-                CppTypeDeclarationsReferenced: new[] { setInteropType },
-                CSharpName: csName,
-                CSharpContent: csContent
+            bool writable = !field.IsReadOnly && !field.IsConst;
+            if (writable)
+            {
+                (csName, csContent) = Interop.CreateCSharpDelegateInit(context, item.Type, field, isGet: false);
+                init.Functions.Add(new(
+                    CppName: $"{definition.Type.GetFullyQualifiedName()}::Field_set_{field.Name}",
+                    CppTypeSignature: $"void (*)({interopSetParameters})",
+                    CppTypeDefinitionsReferenced: new[] { definition.Type },
+                    CppTypeDeclarationsReferenced: new[] { setInteropType },
+                    CSharpName: csName,
+                    CSharpContent: csContent
+                ));
+            }
+            if (!context.EmitNative)
+                return;
+
+            // Add the static fields for the get/set functions
+            declaration.Elements.Add(new(
+                Content: $"static {getInteropType.GetFullyQualifiedName()} (*Field_get_{field.Name})({string.Join(", ", interopGetParameters)});",
+                IsPrivate: true,
+                TypeDeclarationsReferenced: new[] { getInteropType }));
+            definition.Elements.Add(new(
+                Content: $"{getInteropType.GetFullyQualifiedName()} (*{definition.Type.GetFullyQualifiedName(false)}::Field_get_{field.Name})({string.Join(", ", interopGetParameters)}) = nullptr;",
+                TypeDeclarationsReferenced: new[] { getInteropType }
             ));
+
+            if (writable)
+            {
+                declaration.Elements.Add(new(
+                    Content: $"static void (*Field_set_{field.Name})({interopSetParameters});",
+                    IsPrivate: true,
+                    TypeDeclarationsReferenced: new[] { setInteropType }));
+                definition.Elements.Add(new(
+                    Content: $"void (*{definition.Type.GetFullyQualifiedName(false)}::Field_set_{field.Name})({interopSetParameters}) = nullptr;",
+                    TypeDeclarationsReferenced: new[] { setInteropType }
+                ));
+            }
 
             // Method declaration
             declaration.Elements.Add(new(
                 Content: $"{(field.IsStatic ? "static " : "")}{getType.GetFullyQualifiedName()} {field.Name}(){(field.IsStatic ? "" : " const")};",
                 TypeDeclarationsReferenced: new[] { getType }
             ));
-            declaration.Elements.Add(new(
-                Content: $"{(field.IsStatic ? "static " : "")}void {field.Name}({setType.GetFullyQualifiedName()} value){(field.IsStatic ? "" : " const")};",
-                TypeDeclarationsReferenced: new[] { setType }
-            ));
+            if (writable)
+            {
+                declaration.Elements.Add(new(
+                    Content: $"{(field.IsStatic ? "static " : "")}void {field.Name}({setType.GetFullyQualifiedName()} value){(field.IsStatic ? "" : " const")};",
+                    TypeDeclarationsReferenced: new[] { setType }
+                ));
+            }
 
+            string owner = definition.Type.Name + Interop.GetTemplateSpecialization(definition.Type);
             string[] invocation = new[]
             {
                 $"void* reinteropException = nullptr;",
                 $"auto result = Field_get_{field.Name}({string.Join(", ", interopGetParametersCall)});",
                 $"if (reinteropException != nullptr) {{",
-                $"  throw Reinterop::ReinteropNativeException(::DotNet::System::Exception(::DotNet::Reinterop::ObjectHandle(reinteropException)));",
+                $"  throw {context.ReinteropNamespace}::ReinteropNativeException({context.SystemNamespace}::Exception({context.ReinteropNamespace}::ObjectHandle(reinteropException)));",
                 $"}}",
                 $"return {getType.GetConversionFromInteropType(context, "result")};"
             };
@@ -170,7 +168,7 @@ namespace Reinterop
                         $"{getType.GenericArguments.FirstOrDefault().GetFullyQualifiedName()} result;",
                         $"std::uint8_t resultIsValid = Field_get_{field.Name}({string.Join(", ", interopGetParametersCall)});",
                         $"if (reinteropException != nullptr) {{",
-                        $"  throw Reinterop::ReinteropNativeException(::DotNet::System::Exception(::DotNet::Reinterop::ObjectHandle(reinteropException)));",
+                        $"  throw {context.ReinteropNamespace}::ReinteropNativeException({context.SystemNamespace}::Exception({context.ReinteropNamespace}::ObjectHandle(reinteropException)));",
                         $"}}",
                         $"return resultIsValid ? std::make_optional(std::move({getType.GetConversionFromInteropType(context, "result")})) : std::nullopt;"
                     };
@@ -183,7 +181,7 @@ namespace Reinterop
                         $"{getType.GetFullyQualifiedName()} result;",
                         $"Field_get_{field.Name}({string.Join(", ", interopGetParametersCall)});",
                         $"if (reinteropException != nullptr) {{",
-                        $"  throw Reinterop::ReinteropNativeException(::DotNet::System::Exception(::DotNet::Reinterop::ObjectHandle(reinteropException)));",
+                        $"  throw {context.ReinteropNamespace}::ReinteropNativeException({context.SystemNamespace}::Exception({context.ReinteropNamespace}::ObjectHandle(reinteropException)));",
                         $"}}",
                         $"return {getType.GetConversionFromInteropType(context, "result")};"
                     };
@@ -193,7 +191,7 @@ namespace Reinterop
             definition.Elements.Add(new(
                 Content:
                     $$"""
-                    {{getType.GetFullyQualifiedName()}} {{definition.Type.Name}}::{{field.Name}}(){{(field.IsStatic ? "" : " const")}} {
+                    {{getType.GetFullyQualifiedName()}} {{owner}}::{{field.Name}}(){{(field.IsStatic ? "" : " const")}} {
                         {{GenerationUtility.JoinAndIndent(invocation, "    ")}}
                     }
                     """,
@@ -206,14 +204,17 @@ namespace Reinterop
                 }
             ));
 
+            if (!writable)
+                return;
+
             definition.Elements.Add(new(
                 Content:
                     $$"""
-                    void {{definition.Type.Name}}::{{field.Name}}({{setType.GetFullyQualifiedName()}} value){{(field.IsStatic ? "" : " const")}} {
+                    void {{owner}}::{{field.Name}}({{setType.GetFullyQualifiedName()}} value){{(field.IsStatic ? "" : " const")}} {
                         void* reinteropException = nullptr;
                         Field_set_{{field.Name}}({{interopSetParametersCall}}, &reinteropException);
                         if (reinteropException != nullptr) {
-                            throw Reinterop::ReinteropNativeException(::DotNet::System::Exception(::DotNet::Reinterop::ObjectHandle(reinteropException)));
+                            throw {{context.ReinteropNamespace}}::ReinteropNativeException({{context.SystemNamespace}}::Exception({{context.ReinteropNamespace}}::ObjectHandle(reinteropException)));
                         }
                     }
                     """,

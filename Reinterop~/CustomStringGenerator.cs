@@ -56,7 +56,7 @@ namespace Reinterop
         public GeneratedResult? Generate(CppGenerationContext context, TypeToGenerate type, GeneratedResult? generated)
         {
             // This generator only operates on strings.
-            if (generated == null || type.Type.SpecialType != SpecialType.System_String)
+            if (!context.EmitNative || generated == null || type.Type.SpecialType != SpecialType.System_String)
                 return generated;
 
             // If the dependencies list is empty, some dependencies failed to resolve so don't try to generate.

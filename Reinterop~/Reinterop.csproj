@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
+    <!-- Publishing to the package root excludes this entire project from SDK source globs. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>Preview</LangVersion>
@@ -11,7 +13,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Remove="RoslynIncrementalGenerator.cs" />
+    <InternalsVisibleTo Include="ReinteropGenerate" />
+    <Compile Include="*.cs" Exclude="RoslynIncrementalGenerator.cs" />
+    <AdditionalFiles Include="AnalyzerReleases.Shipped.md;AnalyzerReleases.Unshipped.md" />
   </ItemGroup>
   
   <ItemGroup>

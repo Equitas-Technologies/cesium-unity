@@ -478,6 +478,10 @@ namespace Build
                 target,
                 (file, destination) =>
                 {
+                    // Native generation runs in the source checkout. Published
+                    // packages ship the resulting plug-ins and managed wrappers.
+                    if (file.Name == "ReinteropNativePlan.cs")
+                        return;
                     string content = File.ReadAllText(file.FullName, Encoding.UTF8);
                     Directory.CreateDirectory(destination);
                     string destFile = Path.Combine(destination, file.Name);

@@ -3,7 +3,6 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
-using System.Diagnostics;
 
 namespace Reinterop
 {
@@ -12,11 +11,6 @@ namespace Reinterop
     {
         public void Initialize(GeneratorInitializationContext context)
         {
-            //if (!Debugger.IsAttached)
-            //{
-            //    Debugger.Launch();
-            //}
-
             context.RegisterForSyntaxNotifications(() => new ReinteropSyntaxReceiver());
         }
 
@@ -24,8 +18,45 @@ namespace Reinterop
         {
             ReinteropSyntaxReceiver receiver = (ReinteropSyntaxReceiver)context.SyntaxReceiver!;
 
-            // Don't generate any support code if there's nothing real to generate.
-            if (receiver.ClassesImplementedInCpp.Count == 0 && receiver.ExposeToCppMethods.Count == 0)
+            if (receiver.Candidates.Count == 0)
+                return;
+
+            var options = (CSharpParseOptions)context.ParseOptions;
+            SyntaxTree Parse(string source) => CSharpSyntaxTree.ParseText(SourceText.From(source), options);
+            // Roslyn 3.8 does not expose post-initialization sources to Execute.
+            var compilation = context.Compilation.AddSyntaxTrees(
+                Parse(CSharpReinteropAttribute.Source),
+                Parse(CSharpReinteropNativeImplementationAttribute.Source),
+                Parse(CSharpObjectHandleUtility.Source),
+                Parse(CSharpReinteropException.Source));
+
+            var configuration = compilation.GetTypeByMetadataName("Reinterop.ReinteropAttribute");
+            var implementation = compilation.GetTypeByMetadataName("Reinterop.ReinteropNativeImplementationAttribute");
+            var implementations = new List<(INamedTypeSymbol Type, AttributeData Attribute)>();
+            foreach (var declaration in receiver.Candidates)
+            {
+                var model = compilation.GetSemanticModel(declaration.SyntaxTree);
+                if (!(model.GetDeclaredSymbol(declaration) is INamedTypeSymbol type))
+                    continue;
+
+                foreach (var attribute in type.GetAttributes())
+                {
+                    var syntax = attribute.ApplicationSyntaxReference?.GetSyntax();
+                    if (syntax == null || syntax.SyntaxTree != declaration.SyntaxTree || !declaration.Span.Contains(syntax.Span))
+                        continue;
+                    if (declaration is ClassDeclarationSyntax config && SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, configuration))
+                    {
+                        if (!receiver.ReadConfiguration(config))
+                        {
+                            Error(context, syntax.GetLocation(), "Define Reinterop configuration fields once in a single file.");
+                            return;
+                        }
+                    }
+                    else if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, implementation))
+                        implementations.Add((type, attribute));
+                }
+            }
+            if (implementations.Count == 0 && receiver.ExposeToCppMethods.Count == 0)
                 return;
 
             CSharpReinteropAttribute.Generate(context);
@@ -33,54 +64,12 @@ namespace Reinterop
             CSharpObjectHandleUtility.Generate(context);
             CSharpReinteropException.Generate(context);
 
-            // Create a new Compilation with the CSharpObjectHandleUtility created above.
-            // Newer versions of Roslyn make this easy, but not the one in Unity.
-            CSharpParseOptions options = (CSharpParseOptions)((CSharpCompilation)context.Compilation).SyntaxTrees[0].Options;
-            Compilation compilation = context.Compilation.AddSyntaxTrees(
-                CSharpSyntaxTree.ParseText(SourceText.From(CSharpObjectHandleUtility.Source), options),
-                CSharpSyntaxTree.ParseText(SourceText.From(CSharpReinteropException.Source), options)
-            );
-
-            // Add ObjectHandleUtility's ExposeToCPP to the receiver.
-            INamedTypeSymbol? objectHandleUtilityType = compilation.GetTypeByMetadataName("Reinterop.ObjectHandleUtility");
-            if (objectHandleUtilityType != null)
+            foreach (var helper in new[] { "Reinterop.ObjectHandleUtility", "Reinterop.ReinteropException" })
             {
-                var exposeToCpp = CSharpTypeUtility.FindMembers(objectHandleUtilityType, "ExposeToCPP");
-                foreach (ISymbol symbol in exposeToCpp)
-                {
-                    IMethodSymbol? method = symbol as IMethodSymbol;
-                    if (method == null)
-                        continue;
-
+                var type = compilation.GetTypeByMetadataName(helper)!;
+                foreach (var method in type.GetMembers("ExposeToCPP").OfType<IMethodSymbol>())
                     foreach (var reference in method.DeclaringSyntaxReferences)
-                    {
-                        if (reference.GetSyntax() is MethodDeclarationSyntax methodDeclaration)
-                        {
-                            receiver.ExposeToCppMethods.Add(methodDeclaration);
-                        }
-                    }
-                }
-            }
-
-            // Add ReinteropExceptions's ExposeToCPP to the receiver.
-            INamedTypeSymbol? reinteropExceptionType = compilation.GetTypeByMetadataName("Reinterop.ReinteropException");
-            if (reinteropExceptionType != null)
-            {
-                var exposeToCpp = CSharpTypeUtility.FindMembers(reinteropExceptionType, "ExposeToCPP");
-                foreach (ISymbol symbol in exposeToCpp)
-                {
-                    IMethodSymbol? method = symbol as IMethodSymbol;
-                    if (method == null)
-                        continue;
-
-                    foreach (var reference in method.DeclaringSyntaxReferences)
-                    {
-                        if (reference.GetSyntax() is MethodDeclarationSyntax methodDeclaration)
-                        {
-                            receiver.ExposeToCppMethods.Add(methodDeclaration);
-                        }
-                    }
-                }
+                        receiver.ExposeToCppMethods.Add((MethodDeclarationSyntax)reference.GetSyntax());
             }
 
             Dictionary<string, object> properties = new Dictionary<string, object>();
@@ -97,7 +86,7 @@ namespace Reinterop
                 }
             }
 
-            CodeGenerator codeGenerator = CreateCodeGenerator(context.AnalyzerConfigOptions, receiver.PropertiesPath, properties, compilation);
+            CodeGenerator codeGenerator = CreateCodeGenerator(context.AnalyzerConfigOptions, properties, compilation);
 
             List<IEnumerable<TypeToGenerate>> typesToGenerate = new List<IEnumerable<TypeToGenerate>>();
 
@@ -106,6 +95,11 @@ namespace Reinterop
                 SemanticModel semanticModel = compilation.GetSemanticModel(exposeMethod.SyntaxTree);
                 ExposeToCppSyntaxWalker walker = new ExposeToCppSyntaxWalker(codeGenerator.Options, semanticModel);
                 walker.Visit(exposeMethod);
+                if (walker.GenerationItems.Keys.Any(UnsupportedArray))
+                {
+                    Error(context, exposeMethod.GetLocation(), "Only single-dimensional, non-jagged arrays are supported.");
+                    return;
+                }
                 typesToGenerate.Add(walker.GenerationItems.Values);
             }
 
@@ -116,70 +110,100 @@ namespace Reinterop
                 typesToGenerate.Add(dependencies);
             }
 
-            foreach (AttributeSyntax attributeSyntax in receiver.ClassesImplementedInCpp)
+            var exports = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (type, attribute) in implementations)
             {
-                var args = attributeSyntax.ArgumentList!.Arguments;
-                if (args.Count < 2)
-                    // TODO: report insufficient arguments. Can this even happen?
-                    continue;
-
-                var classSyntax = attributeSyntax.Parent?.Parent as ClassDeclarationSyntax;
-                if (classSyntax == null)
-                    continue;
-
-                var implClassName = (args[0]?.Expression as LiteralExpressionSyntax)?.Token.ValueText;
-                var implHeaderName = (args[1]?.Expression as LiteralExpressionSyntax)?.Token.ValueText;
-                var implStaticOnly = args.Count > 2 ? (args[2]?.Expression as LiteralExpressionSyntax)?.Token.ValueText : "false";
-
-                // A C# class that is meant to be implemented in C++.
-                SemanticModel semanticModel = compilation.GetSemanticModel(attributeSyntax.SyntaxTree);
-                ITypeSymbol? type = semanticModel.GetDeclaredSymbol(classSyntax) as ITypeSymbol;
-
-                ExposeToCppSyntaxWalker walker = new ExposeToCppSyntaxWalker(codeGenerator.Options, semanticModel);
-
-                if (type != null)
+                var syntax = attribute.ApplicationSyntaxReference!.GetSyntax();
+                if (type.TypeKind != TypeKind.Class || type.IsGenericType || type.ContainingType != null)
                 {
-                    TypeToGenerate item = walker.AddType(type);
-
-                    item.ImplementationClassName = implClassName;
-                    item.ImplementationHeaderName = implHeaderName;
-
-                    if (implStaticOnly == "true")
-                        item.ImplementationStaticOnly = true;
-                    else if (implStaticOnly == "false")
-                        item.ImplementationStaticOnly = false;
-                    else if (implStaticOnly != null)
-                        throw new Exception("Unknown value for \"staticOnly\" parameter. Must be true or false.");
-
-                    foreach (MemberDeclarationSyntax memberSyntax in classSyntax.Members)
-                    {
-                        MethodDeclarationSyntax? methodSyntax = memberSyntax as MethodDeclarationSyntax;
-                        if (methodSyntax == null)
-                            continue;
-
-                        if (methodSyntax.Modifiers.IndexOf(Microsoft.CodeAnalysis.CSharp.SyntaxKind.PartialKeyword) >= 0)
-                        {
-                            IMethodSymbol? symbol = semanticModel.GetDeclaredSymbol(methodSyntax) as IMethodSymbol;
-                            if (symbol != null)
-                            {
-                                walker.AddType(symbol.ReturnType);
-
-                                foreach (IParameterSymbol parameter in symbol.Parameters)
-                                {
-                                    walker.AddType(parameter.Type);
-                                }
-
-                                item.MethodsImplementedInCpp.Add(symbol);
-                            }
-                        }
-                    }
+                    Error(context, syntax.GetLocation(), "Native implementations require a top-level, non-generic partial class.");
+                    return;
+                }
+                var args = attribute.ConstructorArguments;
+                if (args.Length != 3 || !(args[0].Value is string implClass) || string.IsNullOrWhiteSpace(implClass) ||
+                    !(args[1].Value is string header) || string.IsNullOrWhiteSpace(header) || !(args[2].Value is bool staticOnly))
+                {
+                    Error(context, syntax.GetLocation(), "Expected a native class name, header and optional staticOnly boolean.");
+                    return;
                 }
 
+                var walker = new ExposeToCppSyntaxWalker(codeGenerator.Options, compilation.GetSemanticModel(syntax.SyntaxTree));
+                var item = walker.AddType(type);
+                item.ImplementationClassName = implClass;
+                item.ImplementationHeaderName = header;
+                item.ImplementationStaticOnly = staticOnly;
+
+                string prefix = CppType.FromCSharp(codeGenerator.Options, type).GetFullyQualifiedName(false).Replace("::", "_");
+                foreach (var method in type.GetMembers().OfType<IMethodSymbol>())
+                {
+                    if (method.PartialImplementationPart != null)
+                        continue;
+                    if (!method.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is MethodDeclarationSyntax m &&
+                        m.Modifiers.Any(SyntaxKind.PartialKeyword) && m.Body == null && m.ExpressionBody == null))
+                        continue;
+
+                    if (method.IsGenericMethod || method.ReturnsByRef || method.ReturnsByRefReadonly ||
+                        method.Parameters.Any(p => p.RefKind != RefKind.None) || !exports.Add(prefix + "_" + method.Name))
+                    {
+                        Error(context, method.Locations.First(), $"Native partial method '{method.Name}' cannot be generic, overloaded or use by-reference parameters or returns.");
+                        return;
+                    }
+                    foreach (var wireType in method.Parameters.Select(p => p.Type).Append(method.ReturnType))
+                    {
+                        if (UnsupportedArray(wireType))
+                        {
+                            Error(context, method.Locations.First(), "Only single-dimensional, non-jagged arrays are supported.");
+                            return;
+                        }
+                        walker.AddType(wireType);
+                    }
+                    item.MethodsImplementedInCpp.Add(method);
+                }
                 typesToGenerate.Add(walker.GenerationItems.Values);
             }
 
             // Create a unique entry for each type
             var typeDictionary = TypeToGenerate.Combine(typesToGenerate);
+
+            if (typeDictionary.Keys.Any(UnsupportedArray))
+            {
+                Error(context, Location.None, "A bridge dependency uses an unsupported array shape.");
+                return;
+            }
+
+            // Dependency discovery unwraps Nullable<T>. Validate the original
+            // signatures while we can still point to the offending declaration.
+            bool UnsupportedNullable(ITypeSymbol type)
+            {
+                if (type is IArrayTypeSymbol array)
+                    return UnsupportedNullable(array.ElementType);
+                if (type is not INamedTypeSymbol named)
+                    return false;
+                if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+                    return !CppType.SupportsOptional(CppType.FromCSharp(codeGenerator.Options, named.TypeArguments[0]));
+                return named.TypeArguments.Any(UnsupportedNullable);
+            }
+
+            foreach (var item in typeDictionary.Values)
+            {
+                foreach (var method in item.MethodsImplementedInCpp.Concat(item.Callbacks()))
+                {
+                    var invalid = method.Parameters.Select(p => p.Type).Append(method.ReturnType)
+                        .Concat(method.TypeArguments).FirstOrDefault(UnsupportedNullable);
+                    if (invalid != null)
+                    {
+                        Error(context, method.Locations.FirstOrDefault() ?? Location.None,
+                            $"Unsupported nullable type '{invalid}' in '{method.Name}'. Nullable values require a primitive or a direct-layout struct.");
+                        return;
+                    }
+                }
+                foreach (var field in item.Fields.Where(f => UnsupportedNullable(f.Type)))
+                {
+                    Error(context, field.Locations.FirstOrDefault() ?? Location.None,
+                        $"Unsupported nullable field '{field.Name}'. Nullable values require a primitive or a direct-layout struct.");
+                    return;
+                }
+            }
 
             // Process the generation items, for example, linking them together.
             foreach (TypeToGenerate item in typeDictionary.Values)
@@ -195,37 +219,51 @@ namespace Reinterop
                     generatedResults.Add(result);
             }
 
-            IEnumerable<CppSourceFile> sourceFiles = codeGenerator.DistributeToSourceFiles(generatedResults);
-            foreach (CppSourceFile sourceFile in sourceFiles)
-            {
-                sourceFile.Write(codeGenerator.Options);
-            }
+            var managed = CodeGenerator.ManagedSources(codeGenerator.Options, generatedResults).ToArray();
+            foreach (var source in managed)
+                context.AddSource(source.Hint, source.Content);
 
-            CodeGenerator.WriteCSharpCode(context, codeGenerator.Options, generatedResults);
+            // Preserve semantic selections only. The standalone generator binds
+            // these against the completed assembly, after all generators run.
+            BindingPlan plan;
+            try
+            {
+                plan = BindingPlan.Capture(codeGenerator.Options, typeDictionary.Values);
+            }
+            catch (NotSupportedException e)
+            {
+                Error(context, receiver.Candidates.First().GetLocation(), e.Message);
+                return;
+            }
+            context.AddSource("ReinteropNativePlan", $$"""
+                namespace Reinterop
+                {
+                    internal static class NativePlan
+                    {
+                        internal const string V1 = "{{ContractEncoding.Encode(plan)}}";
+                    }
+                }
+                """);
         }
 
-        private static readonly string[] ConfigurationPropertyNames = { "CppOutputPath", "BaseNamespace", "NativeLibraryName", "NonBlittableTypes" };
+        private static bool UnsupportedArray(ITypeSymbol type) =>
+            type is IArrayTypeSymbol array ? array.Rank != 1 || array.ElementType is IArrayTypeSymbol || UnsupportedArray(array.ElementType) :
+            type is INamedTypeSymbol named && named.TypeArguments.Any(UnsupportedArray);
 
-        private CodeGenerator CreateCodeGenerator(AnalyzerConfigOptionsProvider options, string? propertiesPath, IDictionary<string, object> properties, Compilation compilation)
+        private static readonly DiagnosticDescriptor InvalidBridge = new DiagnosticDescriptor(
+            "REI001", "Invalid Reinterop bridge", "{0}", "Reinterop", DiagnosticSeverity.Error, true);
+
+        private static void Error(GeneratorExecutionContext context, Location location, string reason) =>
+            context.ReportDiagnostic(Diagnostic.Create(InvalidBridge, location, reason));
+
+        private static readonly string[] ConfigurationPropertyNames = { "BaseNamespace", "NativeLibraryName", "NonBlittableTypes" };
+
+        private CodeGenerator CreateCodeGenerator(AnalyzerConfigOptionsProvider options, IDictionary<string, object> properties, Compilation compilation)
         {
             Dictionary<string, object> mergedProperties = new Dictionary<string, object>(properties);
 
             CppGenerationContext cppContext = new CppGenerationContext(compilation);
 
-            string? baseDir;
-            if (!options.GlobalOptions.TryGetValue("build_property.projectdir", out baseDir))
-            {
-                // Use the directory of the file containing the properties as the base path.
-                if (propertiesPath != null)
-                    baseDir = Path.GetDirectoryName(propertiesPath);
-                else
-                    baseDir = "";
-            }
-
-            string? cppOutputPath;
-            if (options.GlobalOptions.TryGetValue("cpp_output_path", out cppOutputPath))
-                mergedProperties["CppOutputPath"] = cppOutputPath;
-                
             string? baseNamespace;
             if (options.GlobalOptions.TryGetValue("base_namespace", out baseNamespace))
                 mergedProperties["BaseNamespace"] = baseNamespace;
@@ -239,11 +277,6 @@ namespace Reinterop
                 mergedProperties["NonBlittableTypes"] = nonBlittableTypes;
 
             object? value;
-
-            if (mergedProperties.TryGetValue("CppOutputPath", out value))
-                cppOutputPath = value.ToString();
-            else
-                cppOutputPath = "generated";
 
             if (mergedProperties.TryGetValue("BaseNamespace", out value))
                 baseNamespace = value.ToString();
@@ -260,99 +293,62 @@ namespace Reinterop
             else
                 nonBlittableTypes = "";
 
-            cppContext.OutputDirectory = Path.GetFullPath(Path.Combine(baseDir, cppOutputPath));
             cppContext.BaseNamespace = baseNamespace;
             cppContext.NativeLibraryName = nativeLibraryName;
             cppContext.NonBlittableTypes.UnionWith(nonBlittableTypes.Split(',').Select(t => t.Trim()));
 
-            cppContext.CustomGenerators.Add(new CustomStringGenerator());
-            cppContext.CustomGenerators.Add(new CustomDelegateGenerator());
-            cppContext.CustomGenerators.Add(new CustomArrayGenerator());
-
             return new CodeGenerator(cppContext);
-        }
-
-        private static string? GetAttributeName(AttributeSyntax attribute)
-        {
-            NameSyntax? name = attribute.Name;
-            SimpleNameSyntax? simpleName = name as SimpleNameSyntax;
-            if (simpleName != null)
-                return simpleName.Identifier.Text;
-
-            QualifiedNameSyntax? qualifiedName = name as QualifiedNameSyntax;
-            if (qualifiedName != null)
-                return qualifiedName.Right.Identifier.Text;
-
-            return null;
         }
 
         private class ReinteropSyntaxReceiver : ISyntaxReceiver
         {
-            public readonly List<MethodDeclarationSyntax> ExposeToCppMethods = new List<MethodDeclarationSyntax>();
-            public readonly List<AttributeSyntax> ClassesImplementedInCpp = new List<AttributeSyntax>();
-            public readonly Dictionary<string, ExpressionSyntax> Properties = new Dictionary<string, ExpressionSyntax>();
-            public string? PropertiesPath = null;
+            public readonly List<MethodDeclarationSyntax> ExposeToCppMethods = new();
+            public readonly List<TypeDeclarationSyntax> Candidates = new();
+            public readonly Dictionary<string, ExpressionSyntax> Properties = new();
+            public string? PropertiesPath;
 
-            public void OnVisitSyntaxNode(SyntaxNode syntaxNode)
+            public void OnVisitSyntaxNode(SyntaxNode node)
             {
-                var attributeNode = syntaxNode as AttributeSyntax;
-                if (attributeNode == null)
-                    return;
+                if (node is TypeDeclarationSyntax declaration && declaration.AttributeLists.Count > 0)
+                    Candidates.Add(declaration);
+            }
 
-                string? attributeName = GetAttributeName(attributeNode);
-                if (attributeName != "Reinterop" &&
-                    attributeName != "ReinteropAttribute" &&
-                    attributeName != "ReinteropNativeImplementation" &&
-                    attributeName != "ReinteropNativeImplementationAttribute")
+            public bool ReadConfiguration(ClassDeclarationSyntax classSyntax)
+            {
+                // A C# class containing a method that identifies what types, methods, properties, etc. should be accessible from C++.
+                foreach (MemberDeclarationSyntax memberSyntax in classSyntax.Members)
                 {
-                    return;
-                }
-
-                var classSyntax = attributeNode.Parent?.Parent as ClassDeclarationSyntax;
-                if (classSyntax == null)
-                    return;
-
-                if (attributeName == "Reinterop" || attributeName == "ReinteropAttribute")
-                {
-                    // A C# class containing a method that identifies what types, methods, properties, etc. should be accessible from C++.
-                    foreach (MemberDeclarationSyntax memberSyntax in classSyntax.Members)
+                    // Fields may be configuration properties, store them to be resolved later.
+                    FieldDeclarationSyntax? fieldSyntax = memberSyntax as FieldDeclarationSyntax;
+                    if (fieldSyntax != null)
                     {
-                        // Fields may be configuration properties, store them to be resolved later.
-                        FieldDeclarationSyntax? fieldSyntax = memberSyntax as FieldDeclarationSyntax;
-                        if (fieldSyntax != null)
+                        foreach (var variable in fieldSyntax.Declaration.Variables)
                         {
-                            foreach (var variable in fieldSyntax.Declaration.Variables)
-                            {
-                                string name = variable.Identifier.Text;
-                                if (Array.IndexOf(ConfigurationPropertyNames, name) < 0)
-                                    continue;
+                            string name = variable.Identifier.Text;
+                            if (Array.IndexOf(ConfigurationPropertyNames, name) < 0)
+                                continue;
 
-                                ExpressionSyntax? expression = variable.Initializer?.Value;
-                                if (expression == null)
-                                    continue;
+                            ExpressionSyntax? expression = variable.Initializer?.Value;
+                            if (expression == null)
+                                continue;
 
-                                string path = expression.SyntaxTree.FilePath;
-                                if (PropertiesPath != null && PropertiesPath != path)
-                                    throw new Exception("Reinterop configuration properties must be defined in only one class, but they were found in both " + PropertiesPath + " and " + path + ".");
+                            string path = expression.SyntaxTree.FilePath;
+                            if ((PropertiesPath != null && PropertiesPath != path) || Properties.ContainsKey(name))
+                                return false;
 
-                                PropertiesPath = path;
-                                Properties.Add(name, expression);
-                            }
+                            PropertiesPath = path;
+                            Properties.Add(name, expression);
                         }
-
-                        MethodDeclarationSyntax? methodSyntax = memberSyntax as MethodDeclarationSyntax;
-                        if (methodSyntax == null)
-                            continue;
-
-                        if (string.Equals(methodSyntax.Identifier.Text, "ExposeToCPP", StringComparison.InvariantCultureIgnoreCase))
-                            ExposeToCppMethods.Add(methodSyntax);
                     }
+
+                    MethodDeclarationSyntax? methodSyntax = memberSyntax as MethodDeclarationSyntax;
+                    if (methodSyntax == null)
+                        continue;
+
+                    if (string.Equals(methodSyntax.Identifier.Text, "ExposeToCPP", StringComparison.InvariantCultureIgnoreCase))
+                        ExposeToCppMethods.Add(methodSyntax);
                 }
-                else if (attributeName == "ReinteropNativeImplementation" || attributeName == "ReinteropNativeImplementationAttribute")
-                {
-                    // A class with partial methods intended to be implemented in C++.
-                    ClassesImplementedInCpp.Add(attributeNode);
-                }
+                return true;
             }
         }
     }

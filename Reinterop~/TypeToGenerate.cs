@@ -23,7 +23,32 @@ namespace Reinterop
         public HashSet<IPropertySymbol> Properties;
         public HashSet<IFieldSymbol> Fields;
         public HashSet<IEventSymbol> Events;
+        // MetadataImportOptions.All also exposes private accessors that were
+        // invisible to the original compilation. Preserve its exact selection.
+        public readonly HashSet<IMethodSymbol> ExcludedAccessors = new(SymbolEqualityComparer.Default);
+        public IEnumerable<IMethodSymbol> Accessors(IPropertySymbol property)
+        {
+            if (property.GetMethod != null && !ExcludedAccessors.Contains(property.GetMethod))
+                yield return property.GetMethod;
+            if (property.SetMethod != null && !property.IsIndexer && !ExcludedAccessors.Contains(property.SetMethod))
+                yield return property.SetMethod;
+        }
         public HashSet<IFieldSymbol> EnumValues;
+        // Preserve the original signatures before lowering references to handles
+        // or unwrapping Nullable<T> during dependency discovery.
+        public IEnumerable<IMethodSymbol> Callbacks()
+        {
+            foreach (var method in Methods.Concat(Constructors))
+                yield return method;
+            foreach (var method in Properties.SelectMany(Accessors))
+                yield return method;
+            foreach (var evt in Events)
+            {
+                if (evt.AddMethod != null) yield return evt.AddMethod;
+                if (evt.RemoveMethod != null) yield return evt.RemoveMethod;
+            }
+        }
+
         public TypeToGenerate? BaseClass;
         public List<TypeToGenerate> Interfaces;
         public HashSet<IMethodSymbol> MethodsImplementedInCpp;

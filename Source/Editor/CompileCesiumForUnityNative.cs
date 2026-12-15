@@ -82,11 +82,7 @@ namespace CesiumForUnity
         /// <param name="report"></param>
         public void OnPreprocessBuild(BuildReport report)
         {
-            if (report.summary.platform == BuildTarget.WebGL && !PlayerSettings.WebGL.threadsSupport)
-            {
-                throw new BuildFailedException(
-                    "Cesium for Unity requires Enable Native C/C++ Multithreading in Web Player Settings.");
-            }
+            // CesiumWebBuildProcessor rejects Web players without native threading before this runs.
 
             // Clear the generated code (if we're told where it is) in case there's something hanging around from a previous build.
             string? deletePath = Environment.GetEnvironmentVariable("CESIUM_GENERATED_CODE_PATH_DELETE_BEFORE_BUILD");
@@ -236,19 +232,165 @@ namespace CesiumForUnity
         /// </summary>
         private static int LastRunExitCode = 0;
 
-        /// <summary>
-        /// Invoked after the managed script assemblies are compiled, including the CesiumForUnity
-        /// managed code. Building the CesiumForUnity assembly will generate C++ code via Reinterop,
-        /// so we implement this method in order to compile that generated C++ code to a shared library
-        /// and inject it into the in-progress Player build.
-        /// </summary>
-        /// <param name="report"></param>
+        // Source checkouts generate bindings only after Unity has produced a
+        // complete assembly. Released packages omit this build-only class.
+        [UnityEditor.Callbacks.DidReloadScripts]
+        internal static void OnScriptsReloaded()
+        {
+            if (Environment.GetCommandLineArgs().Contains("CesiumForUnity.BuildCesiumForUnity.CompileForEditorAndExit"))
+                return;
+
+            EditorApplication.playModeStateChanged -= GenerateOnReturnToEditMode;
+            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isPlaying)
+            {
+                // A reload during play replaces the subscription. Exiting play
+                // without a domain reload still needs to process the latest DLL.
+                EditorApplication.playModeStateChanged += GenerateOnReturnToEditMode;
+                return;
+            }
+            GenerateBindings(null, allowCached: true);
+        }
+
+        private static void GenerateOnReturnToEditMode(PlayModeStateChange state)
+        {
+            if (state != PlayModeStateChange.EnteredEditMode)
+                return;
+            EditorApplication.playModeStateChanged -= GenerateOnReturnToEditMode;
+            GenerateBindings(null, allowCached: true);
+        }
+
+        internal static void GenerateEditorBindings()
+        {
+            GenerateBindings(null);
+        }
+
+        internal const string EditorBindingCache = "CesiumForUnity.Reinterop.EditorBindings";
+
+        internal static string EditorInputKey(string package, string input, IEnumerable<string> references)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            void Add(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\0"));
+            Add(input);
+            hash.AppendData(File.ReadAllBytes(input));
+            // Avoid reading every framework DLL on each game script reload.
+            var generatorFiles = new[] { "Reinterop~", "ReinteropGenerate~" }
+                .SelectMany(dir => Directory.EnumerateFiles(Path.Combine(package, dir)))
+                .Where(path => path.EndsWith(".cs", StringComparison.Ordinal) || path.EndsWith(".csproj", StringComparison.Ordinal));
+            foreach (string path in references.Concat(generatorFiles).OrderBy(p => p, StringComparer.Ordinal))
+            {
+                var info = new FileInfo(path);
+                Add(path);
+                Add(info.Length.ToString());
+                Add(info.LastWriteTimeUtc.Ticks.ToString());
+            }
+            return BitConverter.ToString(hash.GetHashAndReset());
+        }
+
+        private static string GenerateBindings(LibraryToBuild player, bool allowCached = false)
+        {
+            bool editor = player == null;
+            var kind = editor ? UnityEditor.Compilation.AssembliesType.Editor : UnityEditor.Compilation.AssembliesType.Player;
+            var assembly = UnityEditor.Compilation.CompilationPipeline.GetAssemblies(kind)
+                .Single(a => a.name == "CesiumForUnity");
+            string package = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(GetSourceFilePathName()), "..", ".."));
+            string directory = editor ? "generated-Editor" : player.GeneratedDirectoryName;
+            string output = Path.Combine(package, "native~", directory);
+            string input = Path.GetFullPath(assembly.outputPath);
+            if (!editor)
+            {
+                // Unity 6 stages player assemblies under Bee. Older versions
+                // use the player script assemblies directory directly.
+#if UNITY_6000_0_OR_NEWER
+                input = Path.GetFullPath("Library/Bee/PlayerScriptAssemblies/CesiumForUnity.dll");
+#else
+                input = Path.GetFullPath("Library/PlayerScriptAssemblies/CesiumForUnity.dll");
+#endif
+            }
+            if (!File.Exists(input))
+                throw new BuildFailedException("Missing compiled Reinterop input " + input);
+
+            string[] references = assembly.allReferences.Select(path =>
+            {
+                string sibling = Path.Combine(Path.GetDirectoryName(input), Path.GetFileName(path));
+                return File.Exists(sibling) ? sibling : Path.GetFullPath(path);
+            }).Distinct().ToArray();
+
+            string key = editor ? EditorInputKey(package, input, references) : null;
+            if (editor && allowCached)
+            {
+                string cached = SessionState.GetString(EditorBindingCache, "");
+                if (cached.StartsWith(key + ":", StringComparison.Ordinal))
+                {
+                    string generation = cached.Substring(key.Length + 1);
+                    string inventory = Path.Combine(output, "reinterop-inventory.txt");
+                    if (MatchesGeneration(output, generation) && File.Exists(inventory) &&
+                        File.Exists(Path.Combine(output, "src", "initializeReinterop.cpp")) &&
+                        File.ReadAllLines(inventory).All(name => File.Exists(Path.Combine(output, name))))
+                        return generation;
+                }
+            }
+
+            string refs = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllLines(refs, references);
+                string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
+                string root = Environment.GetEnvironmentVariable("DOTNET_ROOT");
+                if (String.IsNullOrEmpty(dotnet) && !String.IsNullOrEmpty(root))
+                    dotnet = Path.Combine(root, Application.platform == RuntimePlatform.WindowsEditor ? "dotnet.exe" : "dotnet");
+                if (String.IsNullOrEmpty(dotnet))
+                    dotnet = Application.platform == RuntimePlatform.OSXEditor && File.Exists("/usr/local/share/dotnet/dotnet")
+                        ? "/usr/local/share/dotnet/dotnet" : "dotnet";
+                var start = new ProcessStartInfo(dotnet)
+                {
+                    WorkingDirectory = package,
+                    Arguments = $"run --project ReinteropGenerate~ --configuration Release --no-launch-profile -- \"{input}\" --references \"{refs}\" --output \"{output}\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardError = true,
+                    RedirectStandardOutput = true
+                };
+                using (Process process = Process.Start(start))
+                {
+                    var errors = process.StandardError.ReadToEndAsync();
+                    string messages = process.StandardOutput.ReadToEnd();
+                    process.WaitForExit();
+                    string log = messages + errors.GetAwaiter().GetResult();
+                    if (process.ExitCode != 0)
+                        throw new BuildFailedException("Reinterop generation failed for " + input + Environment.NewLine + log);
+                    const string prefix = "ReinteropGeneration=";
+                    string line = messages.Split('\n').SingleOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal));
+                    string generation = line?.Substring(prefix.Length).Trim();
+                    if (generation == null || generation.Length != 64 || !generation.All(Uri.IsHexDigit))
+                        throw new BuildFailedException("Missing Reinterop generation for " + input);
+                    if (editor)
+                        SessionState.SetString(EditorBindingCache, key + ":" + generation);
+                    UnityEngine.Debug.Log(log);
+                    return generation;
+                }
+            }
+            finally { File.Delete(refs); }
+        }
+
+        private static bool MatchesGeneration(string output, string generation)
+        {
+            string marker = Path.Combine(output, ".reinterop-generation");
+            if (!File.Exists(marker) || File.Exists(Path.Combine(output, ".reinterop-transaction", "pending")))
+                return false;
+            using var sha = SHA256.Create();
+            string actual = BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(marker))).Replace("-", "");
+            return String.Equals(actual, generation, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Generate once for the target before hashing the sources or compiling any slice.
         public void OnPostBuildPlayerScriptDLLs(BuildReport report)
         {
             LibraryToBuild[] libraries = GetLibrariesToBuildForPlatform(report.summary, finalLibrariesOnly: false);
-            foreach (LibraryToBuild library in libraries)
+            if (libraries.Length > 0)
             {
-                BuildNativeLibrary(library);
+                string generation = GenerateBindings(libraries[0]);
+                foreach (LibraryToBuild library in libraries)
+                    BuildNativeLibrary(library, generation);
             }
 
             if (report.summary.platform == BuildTarget.StandaloneOSX)
@@ -552,13 +694,19 @@ namespace CesiumForUnity
             AssetDatabase.StopAssetEditing();
         }
 
-        // Reinterop is generated by the player script compilation, after the
+        // Reinterop runs after player script compilation, after the
         // placeholder import. Compute the key here, never during preprocessing.
-        internal static string VariantKey(LibraryToBuild library)
+        internal static string VariantKey(LibraryToBuild library, string generation = null)
         {
             string generated = Path.Combine(library.SourceDirectory, library.GeneratedDirectoryName);
+            void CheckGeneration()
+            {
+                if (generation != null && !MatchesGeneration(generated, generation))
+                    throw new BuildFailedException("Reinterop bindings changed after player generation. Retry the Unity player build.");
+            }
+            CheckGeneration();
             if (!File.Exists(Path.Combine(generated, "src", "initializeReinterop.cpp")))
-                throw new BuildFailedException($"Missing Reinterop sources in {generated}. Compile Unity player scripts first.");
+                throw new BuildFailedException($"Missing Reinterop sources in {generated}. Run ReinteropGenerate for this player first.");
 
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             void Add(string value) => hash.AppendData(Encoding.UTF8.GetBytes(value + "\0"));
@@ -590,8 +738,10 @@ namespace CesiumForUnity
                 "ANDROID_NDK_ROOT", "CESIUM_NATIVE_BUILD_CONTAINER", "CESIUM_VCPKG_RELEASE_ONLY" })
                 Add(Environment.GetEnvironmentVariable(key));
             foreach (string path in Directory.EnumerateFiles(generated, "*", SearchOption.AllDirectories)
+                .Where(path => Path.GetFileName(path) != ".reinterop-generation")
                 .OrderBy(path => path, StringComparer.Ordinal))
                 AddFile(path);
+            CheckGeneration();
             return BitConverter.ToString(hash.GetHashAndReset(), 0, 10).Replace("-", "");
         }
 
@@ -643,14 +793,19 @@ namespace CesiumForUnity
             throw new BuildFailedException($"Install WebGL Build Support for the Unity Editor at {contents}.");
         }
 
-        internal static void BuildNativeLibrary(LibraryToBuild library)
+        internal static void BuildNativeLibrary(LibraryToBuild library, string generation)
         {
+            string? containerImage = Environment.GetEnvironmentVariable("CESIUM_NATIVE_BUILD_CONTAINER");
+            bool useContainer = !string.IsNullOrEmpty(containerImage) &&
+                SystemInfo.operatingSystemFamily == OperatingSystemFamily.Linux &&
+                library.Platform == BuildTarget.StandaloneLinux64;
+
             bool player = library.Platform != BuildTarget.NoTarget;
             if (player)
             {
-                library.BuildDirectory += $"-{library.Platform}-{library.Configuration}-{VariantKey(library)}";
+                library.BuildDirectory += $"-{library.Platform}-{library.Configuration}-{VariantKey(library, generation)}";
                 library.CacheDirectory = Path.Combine(library.BuildDirectory, "artifacts");
-                if (Directory.Exists(library.CacheDirectory))
+                if (!useContainer && Directory.Exists(library.CacheDirectory))
                     Directory.Delete(library.CacheDirectory, true);
             }
             else
@@ -678,7 +833,7 @@ namespace CesiumForUnity
                 }
             }
 
-            if (library.CleanBuild && library.BuildDirectory.Length > 2 && Directory.Exists(library.BuildDirectory))
+            if (!useContainer && library.CleanBuild && library.BuildDirectory.Length > 2 && Directory.Exists(library.BuildDirectory))
                 Directory.Delete(library.BuildDirectory, true);
             Directory.CreateDirectory(library.BuildDirectory);
 
@@ -762,11 +917,11 @@ namespace CesiumForUnity
                         args.Insert(0, "cmake");
                         args.Add("-DBUILD_SHARED_LIB=OFF");
                         args.Add("-DCESIUM_ENABLE_CLANG_TIDY=OFF");
-                        var generatedInclude = Path.Combine(library.SourceDirectory, library.GeneratedDirectoryName, "include");
-                        args.Add($"-DCMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES=\"{generatedInclude}\"");
                         args.Add("-G Ninja");
                     }
 
+                    if (player)
+                        args.Add($"-DREINTEROP_PLAYER_GENERATION={generation}");
                     args.AddRange(library.ExtraConfigureArgs);
 
                     if (library.Toolchain != null)
@@ -774,11 +929,6 @@ namespace CesiumForUnity
 
                     startInfo.Arguments = string.Join(' ', args);
                     string configureArgsStr = startInfo.Arguments;
-
-                    string? containerImage = Environment.GetEnvironmentVariable("CESIUM_NATIVE_BUILD_CONTAINER");
-                    bool useContainer = !string.IsNullOrEmpty(containerImage) &&
-                        SystemInfo.operatingSystemFamily == OperatingSystemFamily.Linux &&
-                        library.Platform == BuildTarget.StandaloneLinux64;
 
                     if (!useContainer)
                         RunAndLog(startInfo, log, logFilename);
@@ -857,7 +1007,8 @@ namespace CesiumForUnity
             // Write cmake commands to a script file to avoid shell quoting complexity.
             string scriptPath = Path.Combine(Path.GetTempPath(), $"cesium-cmake-{Guid.NewGuid():N}.sh");
             File.WriteAllText(scriptPath,
-                LinuxContainerBuild.CreateBuildScript(configureArgs, buildArgs),
+                LinuxContainerBuild.CreateBuildScript(configureArgs, buildArgs,
+                    Path.GetFileName(library.BuildDirectory), library.CleanBuild),
                 new UTF8Encoding(false));
 
             try

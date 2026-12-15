@@ -1,9 +1,11 @@
 using CesiumForUnity;
 using NUnit.Framework;
 using System;
+using System.Collections;
 using System.IO;
 using UnityEditor;
 using UnityEditor.Build;
+using UnityEngine.TestTools;
 using Builder = CesiumForUnity.CompileCesiumForUnityNative;
 
 public class TestNativeProfiles
@@ -34,6 +36,55 @@ public class TestNativeProfiles
         {
             Directory.Delete(root, true);
         }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ContainerRemovesPriorPlayerOutputsBeforeConfigure(bool clean)
+    {
+        const string variant = "build-Standalone-StandaloneLinux64-Release-0123";
+        string script = LinuxContainerBuild.CreateBuildScript("-S .", "--build .", variant, clean);
+        string removal = clean ? "find . -mindepth 1 ! -path ./build.log -delete" : "rm -rf -- ./artifacts";
+        StringAssert.Contains($"cd ./{variant} && {removal}", script);
+        Assert.Less(script.IndexOf(removal, StringComparison.Ordinal), script.IndexOf("cmake -S", StringComparison.Ordinal));
+        StringAssert.DoesNotContain(removal, LinuxContainerBuild.CreateBuildScript("-S .", "--build ."));
+        Assert.Throws<ArgumentException>(() =>
+            LinuxContainerBuild.CreateBuildScript("-S .", "--build .", "build-../other", clean));
+
+#if UNITY_EDITOR_OSX || UNITY_EDITOR_LINUX
+        string root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())).FullName;
+        try
+        {
+            string build = Directory.CreateDirectory(Path.Combine(root, variant)).FullName;
+            string cache = Path.Combine(build, "CMakeCache.txt");
+            string log = Path.Combine(build, "build.log");
+            File.WriteAllText(log, "open");
+            string cleanup = script.Substring(0, script.IndexOf("dnf install", StringComparison.Ordinal));
+            for (int i = 0; i < 2; i++)
+            {
+                File.WriteAllText(cache, "configured");
+                string artifacts = Directory.CreateDirectory(Path.Combine(build, "artifacts")).FullName;
+                File.WriteAllText(Path.Combine(artifacts, "old.so"), "stale");
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/bin/bash")
+                {
+                    UseShellExecute = false,
+                    RedirectStandardInput = true,
+                    WorkingDirectory = root
+                });
+                process.StandardInput.Write(cleanup);
+                process.StandardInput.Close();
+                Assert.IsTrue(process.WaitForExit(5000));
+                Assert.AreEqual(0, process.ExitCode);
+                Assert.IsFalse(Directory.Exists(artifacts));
+                Assert.AreEqual(!clean, File.Exists(cache));
+                Assert.AreEqual("open", File.ReadAllText(log));
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+#endif
     }
 
     [Test]
@@ -82,5 +133,85 @@ public class TestNativeProfiles
         {
             Directory.Delete(root, true);
         }
+    }
+
+    [Test]
+    public void RejectsAnotherPlayersGenerationBeforeSelectingVariant()
+    {
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var library = new Builder.LibraryToBuild { SourceDirectory = root, GeneratedDirectoryName = "generated-Test" };
+        string output = Path.Combine(root, library.GeneratedDirectoryName);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(output, "src"));
+            File.WriteAllText(Path.Combine(output, "src", "initializeReinterop.cpp"), "first");
+            string marker = Path.Combine(output, ".reinterop-generation");
+            File.WriteAllText(marker, "first");
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            string pin = BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(marker))).Replace("-", "").ToLowerInvariant();
+            Assert.IsNotEmpty(Builder.VariantKey(library, pin));
+            File.WriteAllText(marker, "second");
+            Assert.Throws<BuildFailedException>(() => Builder.VariantKey(library, pin));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Test]
+    public void EditorKeyTracksAssemblyReferencesAndGeneratorOnly()
+    {
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "Reinterop~"));
+            Directory.CreateDirectory(Path.Combine(root, "ReinteropGenerate~"));
+            string input = Path.Combine(root, "CesiumForUnity.dll");
+            string reference = Path.Combine(root, "Reference.dll");
+            string generator = Path.Combine(root, "ReinteropGenerate~", "NativeGenerator.cs");
+            File.WriteAllText(input, "a");
+            File.WriteAllText(reference, "ref");
+            File.WriteAllText(generator, "generator");
+            string Key() => Builder.EditorInputKey(root, input, new[] { reference });
+            string initial = Key();
+            File.WriteAllText(Path.Combine(root, "Game.dll"), "game");
+            Assert.AreEqual(initial, Key());
+            File.WriteAllText(input, "b");
+            string changed = Key();
+            Assert.AreNotEqual(initial, changed);
+            File.AppendAllText(reference, "changed");
+            string dependency = Key();
+            Assert.AreNotEqual(changed, dependency);
+            File.AppendAllText(generator, "changed");
+            Assert.AreNotEqual(dependency, Key());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [UnityTest]
+    public IEnumerator DefersReloadUntilEditMode()
+    {
+        bool reload = !EditorSettings.enterPlayModeOptionsEnabled ||
+            (EditorSettings.enterPlayModeOptions & EnterPlayModeOptions.DisableDomainReload) == 0;
+        yield return new EnterPlayMode(reload);
+        SessionState.EraseString(Builder.EditorBindingCache);
+        Builder.OnScriptsReloaded();
+        Builder.OnScriptsReloaded();
+        Assert.IsEmpty(SessionState.GetString(Builder.EditorBindingCache, ""));
+        yield return new ExitPlayMode();
+        Assert.IsNotEmpty(SessionState.GetString(Builder.EditorBindingCache, ""));
+    }
+
+    [Test]
+    public void UnchangedReloadSkipsGenerator()
+    {
+        Builder.OnScriptsReloaded();
+        Assert.IsNotEmpty(SessionState.GetString(Builder.EditorBindingCache, ""));
+        const string variable = "DOTNET_HOST_PATH";
+        string previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, Path.Combine(Path.GetTempPath(), "missing-dotnet-" + Guid.NewGuid()));
+            Builder.OnScriptsReloaded();
+        }
+        finally { Environment.SetEnvironmentVariable(variable, previous); }
     }
 }

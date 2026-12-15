@@ -18,6 +18,8 @@
 
             foreach (CppType type in this.TypeDeclarationsReferenced)
             {
+                if (type.EnumUnderlyingType != null)
+                    set.Add("<cstdint>");
                 if (!type.CanBeForwardDeclared)
                     type.AddSourceIncludesToSet(set);
             }

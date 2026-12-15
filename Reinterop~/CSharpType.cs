@@ -75,7 +75,7 @@ namespace Reinterop
             // So we explicitly marshal bools as uint8_t / System.Byte.
             if (this.SpecialType == SpecialType.System_Boolean)
                 return CSharpType.FromSymbol(Context, Compilation.GetSpecialType(SpecialType.System_Byte));
-            else if (this.Kind == InteropTypeKind.ClassWrapper || this.Kind == InteropTypeKind.NonBlittableStructWrapper || this.Kind == InteropTypeKind.Delegate)
+            else if (AbiType.Passing(this.Kind) == AbiTransfer.Handle)
                 return CSharpType.FromSymbol(Context, Compilation.GetSpecialType(SpecialType.System_IntPtr));
             else
                 return this;
@@ -116,7 +116,7 @@ namespace Reinterop
         {
             if (this.SpecialType == SpecialType.System_Boolean)
                 return $"{variableName} ? (byte)1 : (byte)0";
-            else if (this.Kind == InteropTypeKind.ClassWrapper || this.Kind == InteropTypeKind.NonBlittableStructWrapper || this.Kind == InteropTypeKind.Delegate)
+            else if (AbiType.Passing(this.Kind) == AbiTransfer.Handle)
                 return $"Reinterop.ObjectHandleUtility.CreateHandle({variableName})";
             else if (this.Kind == InteropTypeKind.BlittableStruct)
                 return $"&{variableName}";
@@ -130,7 +130,7 @@ namespace Reinterop
         {
             if (this.SpecialType == SpecialType.System_Boolean)
                 return $"{variableName} != 0";
-            else if (this.Kind == InteropTypeKind.ClassWrapper || this.Kind == InteropTypeKind.NonBlittableStructWrapper || this.Kind == InteropTypeKind.Delegate)
+            else if (AbiType.Passing(this.Kind) == AbiTransfer.Handle)
                 return $"({this.GetFullyQualifiedName()})Reinterop.ObjectHandleUtility.GetObjectFromHandle({variableName})!";
             else if (this.Kind == InteropTypeKind.BlittableStruct)
                 return $"*{variableName}";
@@ -144,7 +144,7 @@ namespace Reinterop
         {
             if (this.SpecialType == SpecialType.System_Boolean)
                 return $"{variableName} != 0";
-            else if (this.Kind == InteropTypeKind.ClassWrapper || this.Kind == InteropTypeKind.NonBlittableStructWrapper || this.Kind == InteropTypeKind.Delegate)
+            else if (AbiType.Passing(this.Kind) == AbiTransfer.Handle)
                 return $"({this.GetFullyQualifiedName()})Reinterop.ObjectHandleUtility.GetObjectAndFreeHandle({variableName})!";
             else
                 return variableName;
@@ -173,7 +173,7 @@ namespace Reinterop
         {
             if (this.Symbol == null)
                 return this;
-            return new CSharpType(this.Context, InteropTypeKind.Primitive, this.Namespaces, this.Symbol.Name, this.Symbol.SpecialType, this.Compilation.CreatePointerTypeSymbol(this.Symbol));            
+            return new CSharpType(this.Context, InteropTypeKind.Primitive, this.Namespaces, this.Symbol.Name, SpecialType.None, this.Compilation.CreatePointerTypeSymbol(this.Symbol));
         }
     }
 }

@@ -1,4 +1,6 @@
 using NUnit.Framework;
+using System.Threading;
+using System.Threading.Tasks;
 using CesiumForUnity;
 
 public class TestCesiumGeoJsonDocument
@@ -28,6 +30,170 @@ public class TestCesiumGeoJsonDocument
             UnityEngine.Object.Destroy(server);
         }
     }
+
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator EarlyLoadsWaitForCaptureAndStartOnce()
+    {
+        var dispatcher = new CesiumGeoJsonDocument.LoadDispatcher();
+        int main = Thread.CurrentThread.ManagedThreadId;
+        int starts = 0;
+        int startedOn = 0;
+        var failed = dispatcher.StartLoad(_ => throw new System.InvalidOperationException("startup"));
+        var load = dispatcher.StartLoad(finish =>
+        {
+            ++starts;
+            startedOn = Thread.CurrentThread.ManagedThreadId;
+            finish(null);
+        });
+        Assert.IsFalse(failed.IsCompleted);
+        Assert.IsFalse(load.IsCompleted);
+        Assert.AreEqual(0, starts);
+
+        dispatcher.Capture();
+        dispatcher.Capture();
+        double end = UnityEngine.Time.realtimeSinceStartupAsDouble + 5;
+        while (!load.IsCompleted || !failed.IsCompleted)
+        {
+            Assert.Less(UnityEngine.Time.realtimeSinceStartupAsDouble, end);
+            yield return null;
+        }
+        yield return null;
+        Assert.IsTrue(failed.IsFaulted);
+        Assert.AreEqual("startup", failed.Exception.InnerException.Message);
+        Assert.IsNull(load.Result);
+        Assert.AreEqual(main, startedOn);
+        Assert.AreEqual(1, starts);
+
+        // Initialized main-thread callers still start immediately.
+        var subsequent = dispatcher.StartLoad(finish => finish(null));
+        Assert.IsTrue(subsequent.IsCompleted);
+        Assert.IsNull(subsequent.Result);
+    }
+
+#if UNITY_EDITOR
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator DestroyedIonServerDoesNotFallBackOnDispatch()
+    {
+        var fallback = CesiumIonServer.defaultServer;
+        string originalUrl = fallback.apiUrl;
+        var server = UnityEngine.ScriptableObject.CreateInstance<CesiumIonServer>();
+        try
+        {
+            // Keep both endpoints local even if the fallback regresses.
+            fallback.apiUrl = "http://127.0.0.1:1/";
+            server.apiUrl = "http://127.0.0.1:2/";
+            // Wait only for submission, keeping Unity from dispatching the
+            // request until after the supplied server has been destroyed.
+            var submission = Task.Factory.StartNew(
+                () => CesiumGeoJsonDocument.LoadFromCesiumIonAsync(1, "test", server),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Assert.IsTrue(submission.Wait(5000));
+            var load = submission.Result;
+            Assert.IsFalse(load.IsCompleted);
+            UnityEngine.Object.DestroyImmediate(server);
+
+            // A rejected request completes in its dispatch callback, before
+            // the next queued callback and without waiting for transport.
+            bool? completed = null;
+            SynchronizationContext.Current.Post(_ => completed = load.IsCompleted, null);
+            double end = UnityEngine.Time.realtimeSinceStartupAsDouble + 5;
+            while (!completed.HasValue)
+            {
+                Assert.Less(UnityEngine.Time.realtimeSinceStartupAsDouble, end);
+                yield return null;
+            }
+            Assert.IsTrue(completed.Value);
+            Assert.IsNull(load.Result);
+        }
+        finally
+        {
+            fallback.apiUrl = originalUrl;
+            if (server != null)
+                UnityEngine.Object.DestroyImmediate(server);
+        }
+    }
+#endif
+
+#if !UNITY_WEBGL || UNITY_EDITOR
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator WorkerLoadBeforeCaptureUsesUnityThread()
+    {
+        var dispatcher = new CesiumGeoJsonDocument.LoadDispatcher();
+        int main = Thread.CurrentThread.ManagedThreadId;
+        int startedOn = 0;
+        // Keep the registration task separate from the pending load so that
+        // capture deterministically happens after the worker has submitted it.
+        var registration = Task.Factory.StartNew(
+            () => dispatcher.StartLoad(finish =>
+            {
+                startedOn = Thread.CurrentThread.ManagedThreadId;
+                finish(null);
+            }), CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default);
+        double end = UnityEngine.Time.realtimeSinceStartupAsDouble + 5;
+        while (!registration.IsCompleted)
+        {
+            Assert.Less(UnityEngine.Time.realtimeSinceStartupAsDouble, end);
+            yield return null;
+        }
+        var load = registration.Result;
+        Assert.IsFalse(load.IsCompleted);
+        Assert.AreEqual(0, startedOn);
+        dispatcher.Capture();
+        while (!load.IsCompleted)
+        {
+            Assert.Less(UnityEngine.Time.realtimeSinceStartupAsDouble, end);
+            yield return null;
+        }
+        Assert.IsNull(load.Result);
+        Assert.AreEqual(main, startedOn);
+    }
+
+    [UnityEngine.TestTools.UnityTest]
+    public System.Collections.IEnumerator WorkerLoadsStartOnUnityThreadWithoutATileset()
+    {
+        int main = Thread.CurrentThread.ManagedThreadId;
+        var unityContext = SynchronizationContext.Current;
+        int started = 0;
+        int completed = 0;
+        var load = Task.Run(async () =>
+        {
+            // A worker can install Unity's context without becoming the main thread.
+            var previous = SynchronizationContext.Current;
+            Task<CesiumGeoJsonDocument> probe;
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(unityContext);
+                probe = CesiumGeoJsonDocument.StartLoad(finish =>
+                {
+                    started = Thread.CurrentThread.ManagedThreadId;
+                    finish(null);
+                });
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previous);
+            }
+            await probe.ConfigureAwait(false);
+            // Observe the native callback itself. The request may already be
+            // complete by the time the worker starts awaiting its task.
+            return await CesiumGeoJsonDocument.StartLoad(finish =>
+                CesiumGeoJsonDocument.LoadFromUrl("http://127.0.0.1:1/data.json", document =>
+                {
+                    completed = Thread.CurrentThread.ManagedThreadId;
+                    finish(document);
+                })).ConfigureAwait(false);
+        });
+        double end = UnityEngine.Time.realtimeSinceStartupAsDouble + 8;
+        while (!load.IsCompleted)
+        {
+            Assert.Less(UnityEngine.Time.realtimeSinceStartupAsDouble, end);
+            yield return null;
+        }
+        Assert.IsNull(load.Result);
+        Assert.AreEqual(main, started);
+        Assert.AreEqual(main, completed);
+    }
+#endif
 
     // Sample GeoJSON strings for testing
     private const string ValidFeatureCollectionJson = @"{

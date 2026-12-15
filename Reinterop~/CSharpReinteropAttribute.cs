@@ -11,10 +11,10 @@ namespace Reinterop
     {
         public static void Generate(GeneratorExecutionContext context)
         {
-            context.AddSource("ReinteropAttribute", source);
+            context.AddSource("ReinteropAttribute", Source);
         }
 
-        private const string source =
+        internal const string Source =
             """
             using System;
 
