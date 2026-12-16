@@ -21,7 +21,12 @@
 #include <DotNet/Unity/Mathematics/float4.h>
 #include <DotNet/Unity/Mathematics/float4x4.h>
 
+#include <cstdint>
+#include <functional>
+#include <numeric>
+#include <string>
 #include <string_view>
+#include <vector>
 
 using namespace DotNet;
 
@@ -497,11 +502,21 @@ TestGltfModelImpl::AddStringPropertyTableProperty(
     const DotNet::CesiumForUnity::TestGltfModel& model,
     const DotNet::System::Array1<DotNet::System::String>& values) {
   int64_t size = values.Length();
-  int64_t totalByteSize = 0;
 
+  // Size the buffer from the UTF-8 encoding that is copied into it. A
+  // System.String's Length counts UTF-16 code units, which is smaller than the
+  // UTF-8 byte count for any non-ASCII string.
+  std::vector<std::string> utf8Values;
+  utf8Values.reserve(size_t(size));
   for (int64_t i = 0; i < size; i++) {
-    totalByteSize += values[i].Length();
+    utf8Values.emplace_back(values[i].ToStlString());
   }
+  const size_t totalByteSize = std::transform_reduce(
+      utf8Values.begin(),
+      utf8Values.end(),
+      size_t{0},
+      std::plus<>{},
+      [](const std::string& value) { return value.size(); });
 
   this->_nativeModel.buffers.emplace_back();
   size_t stringBufferIndex = this->_nativeModel.buffers.size() - 1;
@@ -511,31 +526,32 @@ TestGltfModelImpl::AddStringPropertyTableProperty(
 
   CesiumGltf::Buffer& stringBuffer =
       this->_nativeModel.buffers[stringBufferIndex];
-  stringBuffer.byteLength = totalByteSize;
-  stringBuffer.cesium.data.resize(stringBuffer.byteLength);
+  stringBuffer.byteLength = int64_t(totalByteSize);
+  stringBuffer.cesium.data.resize(totalByteSize);
 
+  // Use 32-bit offsets so that test strings may total more than 255 bytes.
   CesiumGltf::Buffer& offsetBuffer =
       this->_nativeModel.buffers[offsetBufferIndex];
-  offsetBuffer.byteLength = ((size + 1) * sizeof(uint8_t));
-  offsetBuffer.cesium.data.resize(offsetBuffer.byteLength);
+  offsetBuffer.byteLength = int64_t((size + 1) * sizeof(uint32_t));
+  offsetBuffer.cesium.data.resize(size_t(offsetBuffer.byteLength));
 
-  uint8_t currentOffset = 0;
+  uint32_t currentOffset = 0;
   for (int64_t i = 0; i < size; i++) {
-    std::string stlString = values[i].ToStlString();
+    const std::string& value = utf8Values[size_t(i)];
     std::memcpy(
         stringBuffer.cesium.data.data() + currentOffset,
-        stlString.data(),
-        stlString.size());
+        value.data(),
+        value.size());
     std::memcpy(
-        offsetBuffer.cesium.data.data() + i * sizeof(uint8_t),
+        offsetBuffer.cesium.data.data() + i * sizeof(uint32_t),
         &currentOffset,
-        sizeof(uint8_t));
-    currentOffset += static_cast<uint8_t>(stlString.size());
+        sizeof(uint32_t));
+    currentOffset += static_cast<uint32_t>(value.size());
   }
   std::memcpy(
-      offsetBuffer.cesium.data.data() + size * sizeof(uint8_t),
+      offsetBuffer.cesium.data.data() + size * sizeof(uint32_t),
       &currentOffset,
-      sizeof(uint8_t));
+      sizeof(uint32_t));
 
   CesiumGltf::PropertyTableProperty property;
   CesiumGltf::ClassProperty classProperty;
@@ -553,7 +569,7 @@ TestGltfModelImpl::AddStringPropertyTableProperty(
           offsetBuffer.cesium.data.data(),
           offsetBuffer.cesium.data.size()),
       CesiumGltf::PropertyComponentType::None,
-      CesiumGltf::PropertyComponentType::Uint8);
+      CesiumGltf::PropertyComponentType::Uint32);
 
   return CesiumFeaturesMetadataUtility::makePropertyTableProperty(propertyView);
 }
