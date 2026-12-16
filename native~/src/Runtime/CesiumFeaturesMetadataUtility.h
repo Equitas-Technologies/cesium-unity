@@ -357,6 +357,7 @@ CesiumFeaturesMetadataUtility::makePropertyTableProperty(
   case CesiumGltf::PropertyTablePropertyViewStatus::ErrorInvalidMin:
   case CesiumGltf::PropertyTablePropertyViewStatus::ErrorInvalidNoDataValue:
   case CesiumGltf::PropertyTablePropertyViewStatus::ErrorInvalidDefaultValue:
+  case CesiumGltf::PropertyTablePropertyViewStatus::ErrorInvalidEnum:
     // The status was already set in the C# default constructor.
     return property;
   default:
