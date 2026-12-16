@@ -132,40 +132,54 @@ private:
   std::unordered_map<std::string, int32_t> _overlayTextureIDs;
   std::unordered_map<std::string, int32_t> _overlayTranslationAndScaleIDs;
 
-  static const std::string _doubleSidedEnableName;
-  static const std::string _cullName;
-  static const std::string _cullModeName;
-  static const std::string _builtInCullModeName;
+  static constexpr const char* _doubleSidedEnableName = "_DoubleSidedEnable";
+  static constexpr const char* _cullName = "_Cull";
+  static constexpr const char* _cullModeName = "_CullMode";
+  static constexpr const char* _builtInCullModeName = "_BUILTIN_CullMode";
 
-  static const std::string _baseColorFactorName;
-  static const std::string _baseColorTextureName;
-  static const std::string _baseColorTextureCoordinateIndexName;
+  static constexpr const char* _baseColorFactorName = "_baseColorFactor";
+  static constexpr const char* _baseColorTextureName = "_baseColorTexture";
+  static constexpr const char* _baseColorTextureCoordinateIndexName =
+      "_baseColorTextureCoordinateIndex";
 
-  static const std::string _normalMapTextureName;
-  static const std::string _normalMapTextureCoordinateIndexName;
-  static const std::string _normalMapScaleName;
+  static constexpr const char* _normalMapTextureName = "_normalMapTexture";
+  static constexpr const char* _normalMapTextureCoordinateIndexName =
+      "_normalMapTextureCoordinateIndex";
+  static constexpr const char* _normalMapScaleName = "_normalMapScale";
 
-  static const std::string _metallicRoughnessFactorName;
-  static const std::string _metallicRoughnessTextureName;
-  static const std::string _metallicRoughnessTextureCoordinateIndexName;
+  static constexpr const char* _metallicRoughnessFactorName =
+      "_metallicRoughnessFactor";
+  static constexpr const char* _metallicRoughnessTextureName =
+      "_metallicRoughnessTexture";
+  static constexpr const char* _metallicRoughnessTextureCoordinateIndexName =
+      "_metallicRoughnessTextureCoordinateIndex";
 
-  static const std::string _occlusionTextureName;
-  static const std::string _occlusionTextureCoordinateIndexName;
-  static const std::string _occlusionStrengthName;
+  static constexpr const char* _occlusionTextureName = "_occlusionTexture";
+  static constexpr const char* _occlusionTextureCoordinateIndexName =
+      "_occlusionTextureCoordinateIndex";
+  static constexpr const char* _occlusionStrengthName = "_occlusionStrength";
 
-  static const std::string _emissiveFactorName;
-  static const std::string _emissiveTextureName;
-  static const std::string _emissiveTextureCoordinateIndexName;
+  static constexpr const char* _emissiveFactorName = "_emissiveFactor";
+  static constexpr const char* _emissiveTextureName = "_emissiveTexture";
+  static constexpr const char* _emissiveTextureCoordinateIndexName =
+      "_emissiveTextureCoordinateIndex";
 
-  static const std::string _baseColorTextureRotationName;
-  static const std::string _metallicRoughnessTextureRotationName;
-  static const std::string _emissiveTextureRotationName;
-  static const std::string _normalMapTextureRotationName;
-  static const std::string _occlusionTextureRotationName;
+  static constexpr const char* _baseColorTextureRotationName =
+      "_baseColorTextureRotation";
+  static constexpr const char* _metallicRoughnessTextureRotationName =
+      "_metallicRoughnessTextureRotation";
+  static constexpr const char* _emissiveTextureRotationName =
+      "_emissiveTextureRotation";
+  static constexpr const char* _normalMapTextureRotationName =
+      "_normalMapTextureRotation";
+  static constexpr const char* _occlusionTextureRotationName =
+      "_occlusionTextureRotation";
 
-  static const std::string _overlayTexturePrefix;
-  static const std::string _overlayTextureCoordinateIndexPrefix;
-  static const std::string _overlayTranslationAndScalePrefix;
+  static constexpr const char* _overlayTexturePrefix = "_overlayTexture_";
+  static constexpr const char* _overlayTextureCoordinateIndexPrefix =
+      "_overlayTextureCoordinateIndex_";
+  static constexpr const char* _overlayTranslationAndScalePrefix =
+      "_overlayTranslationAndScale_";
 };
 
 } // namespace CesiumForUnityNative

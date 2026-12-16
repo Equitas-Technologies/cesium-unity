@@ -15,75 +15,6 @@ using namespace DotNet::UnityEngine;
 
 namespace CesiumForUnityNative {
 
-#pragma region Parameter Names
-const std::string TilesetMaterialProperties::_doubleSidedEnableName =
-    "_DoubleSidedEnable";
-const std::string TilesetMaterialProperties::_cullName = "_Cull";
-const std::string TilesetMaterialProperties::_cullModeName = "_CullMode";
-const std::string TilesetMaterialProperties::_builtInCullModeName =
-    "_BUILTIN_CullMode";
-
-const std::string TilesetMaterialProperties::_baseColorFactorName =
-    "_baseColorFactor";
-const std::string TilesetMaterialProperties::_baseColorTextureName =
-    "_baseColorTexture";
-const std::string
-    TilesetMaterialProperties::_baseColorTextureCoordinateIndexName =
-        "_baseColorTextureCoordinateIndex";
-
-const std::string TilesetMaterialProperties::_normalMapTextureName =
-    "_normalMapTexture";
-const std::string
-    TilesetMaterialProperties::_normalMapTextureCoordinateIndexName =
-        "_normalMapTextureCoordinateIndex";
-const std::string TilesetMaterialProperties::_normalMapScaleName =
-    "_normalMapScale";
-
-const std::string TilesetMaterialProperties::_metallicRoughnessFactorName =
-    "_metallicRoughnessFactor";
-const std::string TilesetMaterialProperties::_metallicRoughnessTextureName =
-    "_metallicRoughnessTexture";
-const std::string
-    TilesetMaterialProperties::_metallicRoughnessTextureCoordinateIndexName =
-        "_metallicRoughnessTextureCoordinateIndex";
-
-const std::string TilesetMaterialProperties::_occlusionTextureName =
-    "_occlusionTexture";
-const std::string
-    TilesetMaterialProperties::_occlusionTextureCoordinateIndexName =
-        "_occlusionTextureCoordinateIndex";
-const std::string TilesetMaterialProperties::_occlusionStrengthName =
-    "_occlusionStrength";
-
-const std::string TilesetMaterialProperties::_emissiveFactorName =
-    "_emissiveFactor";
-const std::string TilesetMaterialProperties::_emissiveTextureName =
-    "_emissiveTexture";
-const std::string
-    TilesetMaterialProperties::_emissiveTextureCoordinateIndexName =
-        "_emissiveTextureCoordinateIndex";
-
-const std::string TilesetMaterialProperties::_baseColorTextureRotationName =
-    "_baseColorTextureRotation";
-const std::string
-    TilesetMaterialProperties::_metallicRoughnessTextureRotationName =
-        "_metallicRoughnessTextureRotation";
-const std::string TilesetMaterialProperties::_emissiveTextureRotationName =
-    "_emissiveTextureRotation";
-const std::string TilesetMaterialProperties::_normalMapTextureRotationName =
-    "_normalMapTextureRotation";
-const std::string TilesetMaterialProperties::_occlusionTextureRotationName =
-    "_occlusionTextureRotation";
-
-const std::string TilesetMaterialProperties::_overlayTexturePrefix =
-    "_overlayTexture_";
-const std::string
-    TilesetMaterialProperties::_overlayTextureCoordinateIndexPrefix =
-        "_overlayTextureCoordinateIndex_";
-const std::string TilesetMaterialProperties::_overlayTranslationAndScalePrefix =
-    "_overlayTranslationAndScale_";
-#pragma endregion
-
 TilesetMaterialProperties::TilesetMaterialProperties()
     : _doubleSidedEnableID(
           Shader::PropertyToID(System::String(_doubleSidedEnableName))),
@@ -142,7 +73,7 @@ TilesetMaterialProperties::getOverlayTextureCoordinateIndexID(
   if (iter == this->_overlayTextureCoordinateIndexIDs.end()) {
     return std::nullopt;
   }
-  return this->_overlayTextureCoordinateIndexIDs.at(key);
+  return iter->second;
 }
 
 const std::optional<int32_t> TilesetMaterialProperties::getOverlayTextureID(
@@ -151,7 +82,7 @@ const std::optional<int32_t> TilesetMaterialProperties::getOverlayTextureID(
   if (iter == this->_overlayTextureIDs.end()) {
     return std::nullopt;
   }
-  return this->_overlayTextureIDs.at(key);
+  return iter->second;
 }
 
 const std::optional<int32_t>
@@ -161,7 +92,7 @@ TilesetMaterialProperties::getOverlayTranslationAndScaleID(
   if (iter == this->_overlayTranslationAndScaleIDs.end()) {
     return std::nullopt;
   }
-  return this->_overlayTranslationAndScaleIDs.at(key);
+  return iter->second;
 }
 
 void TilesetMaterialProperties::updateOverlayParameterIDs(
