@@ -3,6 +3,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -609,41 +610,60 @@ void TieredCacheDatabase::writerLoop() {
     if (_stopping)
       break;
 
-    while (!_pendingOrder.empty()) {
-      batch.clear();
-      while (batch.size() < _options.spillBatch && !_pendingOrder.empty()) {
-        std::string key = std::move(_pendingOrder.front());
-        _pendingOrder.pop_front();
-        auto it = _pending.find(key);
-        if (it == _pending.end())
-          continue;
-        // The response stays visible in _pending until LMDB holds it.
-        batch.emplace_back(std::move(key), it->second);
-      }
-      if (batch.empty())
-        break;
-
-      const uint64_t epoch = _epoch;
-      ++_writesInFlight;
-      lock.unlock();
-      writeDisk(batch, epoch);
-      lock.lock();
-      --_writesInFlight;
-
-      for (const auto& [key, write] : batch) {
-        auto it = _pending.find(key);
-        // Leave it if it was replaced while the batch was being written.
-        if (it != _pending.end() && it->second.blob == write.blob) {
-          _pendingBytes -= write.blob->size();
-          _pending.erase(it);
-        }
-      }
-      if (_stopping)
-        break;
+    // This is a thread entry point, so an exception escaping it would call
+    // std::terminate. Gathering a batch allocates, so on failure give up on
+    // this round and retry on the next wake-up.
+    try {
+      spillPendingLocked(lock, batch);
+    } catch (...) {
+      if (!lock.owns_lock())
+        lock.lock();
     }
     _spillWritten.notify_all();
   }
   _spillWritten.notify_all();
+}
+
+void TieredCacheDatabase::spillPendingLocked(
+    std::unique_lock<std::mutex>& lock,
+    std::vector<std::pair<std::string, PendingWrite>>& batch) {
+  while (!_pendingOrder.empty()) {
+    batch.clear();
+    while (batch.size() < _options.spillBatch && !_pendingOrder.empty()) {
+      auto it = _pending.find(_pendingOrder.front());
+      if (it != _pending.end()) {
+        // The response stays visible in _pending until LMDB holds it. Copy
+        // before popping, so that if the copy throws the key is still queued.
+        batch.emplace_back(_pendingOrder.front(), it->second);
+      }
+      _pendingOrder.pop_front();
+    }
+    if (batch.empty())
+      break;
+
+    const uint64_t epoch = _epoch;
+    ++_writesInFlight;
+    lock.unlock();
+    try {
+      writeDisk(batch, epoch);
+    } catch (...) {
+      // writeDisk aborts its own transaction. Either way this batch is
+      // finished, so flush() must not keep waiting for it.
+    }
+    lock.lock();
+    --_writesInFlight;
+
+    for (const auto& [key, write] : batch) {
+      auto it = _pending.find(key);
+      // Leave it if it was replaced while the batch was being written.
+      if (it != _pending.end() && it->second.blob == write.blob) {
+        _pendingBytes -= write.blob->size();
+        _pending.erase(it);
+      }
+    }
+    if (_stopping)
+      break;
+  }
 }
 
 #ifdef CESIUM_UNITY_LMDB
@@ -724,30 +744,39 @@ void TieredCacheDatabase::writeDisk(
 
   uint64_t written = 0;
   uint64_t writtenBytes = 0;
-  for (const auto& [key, write] : batch) {
-    auto existing = _diskIndex.find(key);
-    if (existing != _diskIndex.end()) {
-      if (!write.dirty)
-        continue; // LMDB already holds this response
-      _diskBytesUsed -= existing->second.bytes;
-      _diskFifo.erase(existing->second.sequence);
-      _diskIndex.erase(existing);
+  try {
+    for (const auto& [key, write] : batch) {
+      auto existing = _diskIndex.find(key);
+      if (existing != _diskIndex.end()) {
+        if (!write.dirty)
+          continue; // LMDB already holds this response
+        _diskBytesUsed -= existing->second.bytes;
+        _diskFifo.erase(existing->second.sequence);
+        _diskIndex.erase(existing);
+      }
+      const uint64_t bytes = key.size() + write.blob->size();
+      evictDiskLocked(pTxn, bytes);
+      MDB_val mdbKey{key.size(), const_cast<char*>(key.data())};
+      MDB_val mdbValue{
+          write.blob->size(),
+          const_cast<std::byte*>(write.blob->data())};
+      rc = mdb_put(pTxn, _pDisk->dbi, &mdbKey, &mdbValue, 0);
+      if (rc != MDB_SUCCESS)
+        break;
+      const uint64_t sequence = _nextSequence++;
+      _diskIndex[key] = DiskEntry{sequence, bytes};
+      _diskFifo.emplace(sequence, key);
+      _diskBytesUsed += bytes;
+      ++written;
+      writtenBytes += write.blob->size();
     }
-    const uint64_t bytes = key.size() + write.blob->size();
-    evictDiskLocked(pTxn, bytes);
-    MDB_val mdbKey{key.size(), const_cast<char*>(key.data())};
-    MDB_val mdbValue{
-        write.blob->size(),
-        const_cast<std::byte*>(write.blob->data())};
-    rc = mdb_put(pTxn, _pDisk->dbi, &mdbKey, &mdbValue, 0);
-    if (rc != MDB_SUCCESS)
-      break;
-    const uint64_t sequence = _nextSequence++;
-    _diskIndex[key] = DiskEntry{sequence, bytes};
-    _diskFifo.emplace(sequence, key);
-    _diskBytesUsed += bytes;
-    ++written;
-    writtenBytes += write.blob->size();
+  } catch (...) {
+    // An allocation failure part-way through leaves the index out of step
+    // with the transaction. Abort the transaction, so LMDB's writer lock is
+    // released, and empty the cache as for any other failed write.
+    mdb_txn_abort(pTxn);
+    resetDiskLocked("write", ENOMEM);
+    return;
   }
 
   if (rc == MDB_SUCCESS) {

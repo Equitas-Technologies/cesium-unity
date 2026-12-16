@@ -158,6 +158,12 @@ private:
   void resetDiskLocked(const char* reason, int rc) const;
 
   void writerLoop();
+  // Writes every queued response to the disk tier. Called by the writer
+  // thread with _memoryMutex held through `lock`, which it releases while
+  // writing to disk.
+  void spillPendingLocked(
+      std::unique_lock<std::mutex>& lock,
+      std::vector<std::pair<std::string, PendingWrite>>& batch);
 
   std::shared_ptr<spdlog::logger> _pLogger;
   Options _options;
