@@ -43,17 +43,16 @@ public:
       const DotNet::UnityEngine::GameObject& primitiveGameObject,
       const CesiumGltf::Model& model,
       const CesiumGltf::MeshPrimitive& primitive,
-      const CesiumGltf::ExtensionExtMeshFeatures& extension) noexcept;
+      const CesiumGltf::ExtensionExtMeshFeatures& extension);
 
   static DotNet::CesiumForUnity::CesiumModelMetadata addModelMetadata(
       const DotNet::UnityEngine::GameObject& modelGameObject,
       const CesiumGltf::Model& model,
-      const CesiumGltf::ExtensionModelExtStructuralMetadata&
-          extension) noexcept;
+      const CesiumGltf::ExtensionModelExtStructuralMetadata& extension);
 
   template <typename T>
   static DotNet::CesiumForUnity::CesiumMetadataValue
-  makeMetadataValue(const T& nativeValue) noexcept;
+  makeMetadataValue(const T& nativeValue);
 
   template <typename T>
   static DotNet::CesiumForUnity::CesiumPropertyArray
@@ -99,8 +98,7 @@ CesiumFeaturesMetadataUtility::typeToMetadataValueType() noexcept {
 
 template <typename T>
 DotNet::CesiumForUnity::CesiumMetadataValue
-CesiumFeaturesMetadataUtility::makeMetadataValue(
-    const T& nativeValue) noexcept {
+CesiumFeaturesMetadataUtility::makeMetadataValue(const T& nativeValue) {
   DotNet::CesiumForUnity::CesiumMetadataValue value;
   if constexpr (CesiumGltf::IsMetadataArray<T>::value) {
     value.SetObjectValue(

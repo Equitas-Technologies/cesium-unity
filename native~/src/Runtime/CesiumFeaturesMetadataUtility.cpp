@@ -33,7 +33,7 @@ CesiumFeaturesMetadataUtility::addPrimitiveFeatures(
     const DotNet::UnityEngine::GameObject& primitiveGameObject,
     const CesiumGltf::Model& model,
     const CesiumGltf::MeshPrimitive& primitive,
-    const CesiumGltf::ExtensionExtMeshFeatures& extension) noexcept {
+    const CesiumGltf::ExtensionExtMeshFeatures& extension) {
   CesiumForUnity::CesiumPrimitiveFeatures primitiveFeatures =
       primitiveGameObject
           .AddComponent<CesiumForUnity::CesiumPrimitiveFeatures>();
@@ -83,7 +83,7 @@ DotNet::CesiumForUnity::CesiumModelMetadata
 CesiumFeaturesMetadataUtility::addModelMetadata(
     const DotNet::UnityEngine::GameObject& modelGameObject,
     const CesiumGltf::Model& model,
-    const CesiumGltf::ExtensionModelExtStructuralMetadata& extension) noexcept {
+    const CesiumGltf::ExtensionModelExtStructuralMetadata& extension) {
   CesiumForUnity::CesiumModelMetadata modelMetadata =
       modelGameObject.AddComponent<CesiumForUnity::CesiumModelMetadata>();
 

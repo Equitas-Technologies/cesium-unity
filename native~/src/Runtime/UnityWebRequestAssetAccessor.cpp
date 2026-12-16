@@ -150,9 +150,14 @@ void UnityAssetRequest::cancel() {
     this->_promise.reject(std::runtime_error(
         "Request was canceled because the Unity AppDomain is reloading."));
 
-    // We no longer need the UnityWebRequest, so dispose it here.
+    // We no longer need the UnityWebRequest, so dispose it here. This runs
+    // from destructors, possibly off the game thread or during an AppDomain
+    // reload, when Dispose can throw. Let it leak rather than terminate.
     if (this->_webRequest != nullptr) {
-      this->_webRequest.Dispose();
+      try {
+        this->_webRequest.Dispose();
+      } catch (...) {
+      }
       this->_webRequest = nullptr;
     }
   }

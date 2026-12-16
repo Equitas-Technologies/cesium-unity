@@ -3,6 +3,7 @@
 #include "BufferedUpload.h"
 #include "CesiumFeaturesMetadataUtility.h"
 #include "MeshValidation.h"
+#include "NoThrowLog.h"
 #include "TextureLoader.h"
 #include "TilesetMaterialProperties.h"
 #include "UnityLifetime.h"
@@ -2511,9 +2512,8 @@ void UnityPrepareRendererResources::free(
     }
   } catch (...) {
     // This function is a hotspot for crashes caused by AppDomain reloads.
-    UnityEngine::Debug::Log(
-        System::String("A tile was not cleaned up properly, probably due to an "
-                       "AppDomain reload."));
+    logNoThrow("A tile was not cleaned up properly, probably due to an "
+               "AppDomain reload.");
   }
 }
 
@@ -2553,8 +2553,15 @@ void UnityPrepareRendererResources::freeRaster(
   if (pMainThreadResult) {
     std::unique_ptr<UnityEngine::Texture> pTexture(
         static_cast<UnityEngine::Texture*>(pMainThreadResult));
-    if (*pTexture != nullptr) {
-      UnityLifetime::Destroy(*pTexture);
+    try {
+      if (*pTexture != nullptr) {
+        UnityLifetime::Destroy(*pTexture);
+      }
+    } catch (...) {
+      // Like free, this runs during teardown and can fail during an AppDomain
+      // reload.
+      logNoThrow("A raster overlay texture was not cleaned up properly, "
+                 "probably due to an AppDomain reload.");
     }
   }
 }
@@ -2663,40 +2670,48 @@ void UnityPrepareRendererResources::detachRasterInMainThread(
     return;
   }
 
-  CesiumGltfGameObject* pCesiumGameObject =
-      static_cast<CesiumGltfGameObject*>(pRenderContent->getRenderResources());
-  UnityEngine::Texture* pTexture =
-      static_cast<UnityEngine::Texture*>(pMainThreadRendererResources);
-  if (pCesiumGameObject == nullptr ||
-      pCesiumGameObject->pGameObject == nullptr ||
-      *pCesiumGameObject->pGameObject == nullptr || pTexture == nullptr ||
-      *pTexture == nullptr)
-    return;
+  // This runs during teardown, including after an AppDomain reload, when the
+  // managed calls below can throw.
+  try {
+    CesiumGltfGameObject* pCesiumGameObject =
+        static_cast<CesiumGltfGameObject*>(
+            pRenderContent->getRenderResources());
+    UnityEngine::Texture* pTexture =
+        static_cast<UnityEngine::Texture*>(pMainThreadRendererResources);
+    if (pCesiumGameObject == nullptr ||
+        pCesiumGameObject->pGameObject == nullptr ||
+        *pCesiumGameObject->pGameObject == nullptr || pTexture == nullptr ||
+        *pTexture == nullptr)
+      return;
 
-  UnityEngine::Transform transform =
-      pCesiumGameObject->pGameObject->transform();
-  for (int32_t i = 0, len = transform.childCount(); i < len; ++i) {
-    UnityEngine::Transform childTransform = transform.GetChild(i);
-    if (childTransform == nullptr)
-      continue;
+    UnityEngine::Transform transform =
+        pCesiumGameObject->pGameObject->transform();
+    for (int32_t i = 0, len = transform.childCount(); i < len; ++i) {
+      UnityEngine::Transform childTransform = transform.GetChild(i);
+      if (childTransform == nullptr)
+        continue;
 
-    UnityEngine::GameObject child = childTransform.gameObject();
-    if (child == nullptr)
-      continue;
+      UnityEngine::GameObject child = childTransform.gameObject();
+      if (child == nullptr)
+        continue;
 
-    UnityEngine::MeshRenderer meshRenderer =
-        child.GetComponent<UnityEngine::MeshRenderer>();
-    if (meshRenderer == nullptr)
-      continue;
+      UnityEngine::MeshRenderer meshRenderer =
+          child.GetComponent<UnityEngine::MeshRenderer>();
+      if (meshRenderer == nullptr)
+        continue;
 
-    UnityEngine::Material material = meshRenderer.sharedMaterial();
-    if (material == nullptr)
-      continue;
+      UnityEngine::Material material = meshRenderer.sharedMaterial();
+      if (material == nullptr)
+        continue;
 
-    auto maybeID = this->_materialProperties.getOverlayTextureID(
-        rasterTile.getOverlay().getName());
-    if (maybeID) {
-      material.SetTexture(*maybeID, UnityEngine::Texture(nullptr));
+      auto maybeID = this->_materialProperties.getOverlayTextureID(
+          rasterTile.getOverlay().getName());
+      if (maybeID) {
+        material.SetTexture(*maybeID, UnityEngine::Texture(nullptr));
+      }
     }
+  } catch (...) {
+    logNoThrow("A raster overlay was not detached properly, probably due "
+               "to an AppDomain reload.");
   }
 }
