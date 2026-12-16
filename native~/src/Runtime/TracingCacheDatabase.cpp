@@ -7,7 +7,9 @@
 #include <atomic>
 #include <cstdlib>
 #include <ctime>
+#include <cstdint>
 #include <filesystem>
+#include <numeric>
 #include <string_view>
 #include <system_error>
 
@@ -17,13 +19,17 @@ namespace CesiumForUnityNative {
 
 namespace {
 
-uint64_t fnv1a(std::string_view s, uint64_t hash = 0xcbf29ce484222325ULL) {
-  for (char c : s) {
-    hash ^= static_cast<uint8_t>(c);
-    hash *= 0x100000001b3ULL;
-  }
-  return hash;
+// FNV-1a is an ordered fold over the bytes, so this must be std::accumulate,
+// not std::reduce.
+constexpr uint64_t
+fnv1a(std::string_view s, uint64_t hash = 0xcbf29ce484222325ULL) {
+  return std::accumulate(s.begin(), s.end(), hash, [](uint64_t h, char c) {
+    return (h ^ static_cast<uint8_t>(c)) * 0x100000001b3ULL;
+  });
 }
+
+static_assert(fnv1a("") == 0xcbf29ce484222325ULL);
+static_assert(fnv1a("a") == 0xaf63dc4c8601ec8cULL);
 
 } // namespace
 

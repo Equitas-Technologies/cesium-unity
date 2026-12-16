@@ -95,6 +95,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <type_traits>
 #include <unordered_map>
@@ -805,9 +806,10 @@ void loadPrimitive(
     colorByteOffset = stride;
     stride += sizeof(uint32_t);
   }
-  for (int i = 0; i < numTexCoords; ++i) {
-    stride += texCoordSizes[i];
-  }
+  stride += std::accumulate(
+      texCoordSizes,
+      texCoordSizes + numTexCoords,
+      size_t{0});
 
   const int64_t outputCount =
       computeFlatNormals ? indexCount : positionView.size();
@@ -2202,9 +2204,10 @@ void* UnityPrepareRendererResources::prepareInMainThread(
         }
 
         int64_t primitiveIndex = &primitive - &mesh.primitives[0];
-        System::String primitiveName(
-            "Mesh " + std::to_string(currentPrimitiveInfoIndex) +
-            " Primitive " + std::to_string(primitiveIndex));
+        System::String primitiveName(fmt::format(
+            "Mesh {} Primitive {}",
+            currentPrimitiveInfoIndex,
+            primitiveIndex));
         UnityEngine::GameObject primitiveGameObject =
             batch == nullptr ? UnityEngine::GameObject(primitiveName)
                              : batch[nextObject++];
