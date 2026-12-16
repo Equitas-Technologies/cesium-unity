@@ -160,7 +160,7 @@ void Cesium3DTilesetImpl::UpdateInternal(
 
   this->updateLastViewUpdateResultState(tileset, updateResult);
 
-  for (auto pTile : updateResult.tilesFadingOut) {
+  for (const auto& pTile : updateResult.tilesFadingOut) {
     if (pTile->getState() != TileLoadState::Done) {
       continue;
     }
@@ -180,7 +180,7 @@ void Cesium3DTilesetImpl::UpdateInternal(
     }
   }
 
-  for (auto pTile : updateResult.tilesToRenderThisFrame) {
+  for (const auto& pTile : updateResult.tilesToRenderThisFrame) {
     if (pTile->getState() != TileLoadState::Done) {
       continue;
     }

@@ -6,6 +6,10 @@
 
 - Player builds for macOS now require macOS 11+ on Intel as well as Apple silicon. Previously, Intel players supported macOS 10.15+. Xcode 27 can no longer build for macOS 10.15.
 
+##### Additions :tada:
+
+- Reduced the main-thread cost of tile selection by about 30% per frame by removing per-tile reference counting overhead and the full sort of the tile load queues.
+
 ##### Fixes :wrench:
 
 - Fixed Development player builds for visionOS, iOS and the Web failing at the install step when `CESIUM_VCPKG_RELEASE_ONLY` was set.
