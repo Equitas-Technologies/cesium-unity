@@ -1,0 +1,144 @@
+{
+ "segments": [
+  {
+   "name": "sumter",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 22,
+   "end": 80
+  },
+  {
+   "name": "patriots-park",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 80,
+   "end": 108
+  },
+  {
+   "name": "magnolia-plantation",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 108,
+   "end": 132
+  },
+  {
+   "name": "brookgreen-gardens",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 132,
+   "end": 148
+  },
+  {
+   "name": "tablerock-state",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 148,
+   "end": 164
+  },
+  {
+   "name": "fort-sumter",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 164,
+   "end": 186
+  },
+  {
+   "name": "table-rock-sp",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 186,
+   "end": 205
+  },
+  {
+   "name": "riverbanks-zoo",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 205,
+   "end": 222
+  },
+  {
+   "name": "falls-park",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 222,
+   "end": 250
+  },
+  {
+   "name": "myrtle-beach",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 250,
+   "end": 290
+  },
+  {
+   "name": "greenwood",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 290,
+   "end": 322
+  },
+  {
+   "name": "gsp-airport",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 322,
+   "end": 350
+  },
+  {
+   "name": "black-river-1",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 350,
+   "end": 380
+  },
+  {
+   "name": "black-river-2",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 380,
+   "end": 398
+  },
+  {
+   "name": "black-river-3",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 398,
+   "end": 418
+  },
+  {
+   "name": "inland-port-dillon",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 418,
+   "end": 440
+  },
+  {
+   "name": "inland-port-greer",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 440,
+   "end": 462
+  },
+  {
+   "name": "palmetto-research",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 462,
+   "end": 482
+  },
+  {
+   "name": "gibbs-rail",
+   "kind": "site",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 482,
+   "end": 505
+  },
+  {
+   "name": "back-to-sc",
+   "kind": "transit",
+   "file": "../traces/cesium-cache-trace-1797391691-2.csv",
+   "start": 505,
+   "end": 525
+  }
+ ]
+}

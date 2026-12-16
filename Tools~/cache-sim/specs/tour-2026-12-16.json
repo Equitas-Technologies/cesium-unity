@@ -1,0 +1,207 @@
+{
+ "segments": [
+  {
+   "name": "sumter-county",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 32.34,
+   "end": 41.34
+  },
+  {
+   "name": "city-of-sumter",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 41.34,
+   "end": 50.34
+  },
+  {
+   "name": "main-street",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 50.34,
+   "end": 66.98
+  },
+  {
+   "name": "sumter-opera-house",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 66.98,
+   "end": 80.22
+  },
+  {
+   "name": "sumter-county-courthouse",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 80.22,
+   "end": 94.22
+  },
+  {
+   "name": "patriot-s-park",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 94.22,
+   "end": 124.23
+  },
+  {
+   "name": "magnolia-plantation-and-gardens",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 124.23,
+   "end": 144.23
+  },
+  {
+   "name": "brookgreen-gardens",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 144.23,
+   "end": 155.84
+  },
+  {
+   "name": "table-rock-state-park",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 155.84,
+   "end": 175.84
+  },
+  {
+   "name": "fort-sumter-national-monument",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 175.84,
+   "end": 195.84
+  },
+  {
+   "name": "riverbanks-zoo-and-garden",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 215.85,
+   "end": 235.85
+  },
+  {
+   "name": "falls-park-on-the-reedy",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 235.85,
+   "end": 280.85
+  },
+  {
+   "name": "myrtle-beach",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 280.85,
+   "end": 305.85
+  },
+  {
+   "name": "greenwood-genetic-center",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 305.85,
+   "end": 340.85
+  },
+  {
+   "name": "greenville-spartanburg-international-airport",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 340.85,
+   "end": 375.85
+  },
+  {
+   "name": "black-river-tract-1",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 375.85,
+   "end": 387.46
+  },
+  {
+   "name": "black-river-tract-2",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 387.46,
+   "end": 407.46
+  },
+  {
+   "name": "black-river-tract-3",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 407.46,
+   "end": 437.47
+  },
+  {
+   "name": "inland-port-dillon",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 437.47,
+   "end": 452.47
+  },
+  {
+   "name": "inland-port-greer",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 452.47,
+   "end": 477.47
+  },
+  {
+   "name": "palmetto-research-park",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 477.47,
+   "end": 497.47
+  },
+  {
+   "name": "gibbs-rail-site",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 497.47,
+   "end": 532.47
+  },
+  {
+   "name": "south-carolina",
+   "kind": "transit",
+   "file": "../traces/run3-tour.csv",
+   "start": 532.47,
+   "end": 552.47
+  },
+  {
+   "name": "trace-downtown-dillon",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 552.47,
+   "end": 572.47
+  },
+  {
+   "name": "trace-inland-port-dillon",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 572.47,
+   "end": 592.47
+  },
+  {
+   "name": "trace-downtown-chester",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 592.47,
+   "end": 612.48
+  },
+  {
+   "name": "trace-giti-tire-richburg",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 612.48,
+   "end": 632.47
+  },
+  {
+   "name": "trace-downtown-aiken",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 632.47,
+   "end": 652.48
+  },
+  {
+   "name": "trace-bridgestone-graniteville",
+   "kind": "site",
+   "file": "../traces/run3-tour.csv",
+   "start": 652.48,
+   "end": 672.48
+  }
+ ]
+}

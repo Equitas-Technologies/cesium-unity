@@ -1,5 +1,6 @@
 #include "UnityExternals.h"
 
+#include "TracingCacheDatabase.h"
 #include "UnityEmscriptenAssetAccessor.h"
 #include "UnityPrepareRendererResources.h"
 #include "UnityTaskProcessor.h"
@@ -83,14 +84,26 @@ void initializeExternals() {
         std::make_shared<UnityWebRequestAssetAccessor>();
 #endif
 
+    std::shared_ptr<ICacheDatabase> pCacheDatabase =
+        std::make_shared<SqliteCache>(
+            spdlog::default_logger(),
+            cacheDBPath,
+            maxItems);
+
+    // Set CESIUM_CACHE_TRACE to record cache operations for Tools~/cache-sim.
+    const std::string tracePath =
+        TracingCacheDatabase::tracePathFromEnvironment(tempPath);
+    if (!tracePath.empty()) {
+      pCacheDatabase = std::make_shared<TracingCacheDatabase>(
+          std::move(pCacheDatabase),
+          tracePath);
+    }
+
     pAccessor = std::make_shared<GunzipAssetAccessor>(
         std::make_shared<CachingAssetAccessor>(
             spdlog::default_logger(),
             pWebRequestAccessor,
-            std::make_shared<SqliteCache>(
-                spdlog::default_logger(),
-                cacheDBPath,
-                maxItems),
+            std::move(pCacheDatabase),
             requestsPerCachePrune));
 
     pTaskProcessor = std::make_shared<UnityTaskProcessor>();
