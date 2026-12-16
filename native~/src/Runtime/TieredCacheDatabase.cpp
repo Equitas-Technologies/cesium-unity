@@ -1,5 +1,7 @@
 #include "TieredCacheDatabase.h"
 
+#include <CesiumUtility/Assert.h>
+
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
@@ -7,6 +9,8 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <numeric>
 #include <system_error>
 
 #ifdef CESIUM_UNITY_LMDB
@@ -62,6 +66,8 @@ public:
     raw(data.data(), data.size());
   }
 
+  size_t size() const noexcept { return _bytes.size(); }
+
   std::vector<std::byte> release() { return std::move(_bytes); }
 
 private:
@@ -72,6 +78,22 @@ private:
 
   std::vector<std::byte> _bytes;
 };
+
+// The number of bytes Writer::string and Writer::headers write.
+size_t encodedSize(const std::string& value) noexcept {
+  return sizeof(uint32_t) + value.size();
+}
+
+size_t encodedSize(const HttpHeaders& headers) noexcept {
+  return std::transform_reduce(
+      headers.begin(),
+      headers.end(),
+      sizeof(uint32_t),
+      std::plus<>{},
+      [](const auto& header) {
+        return encodedSize(header.first) + encodedSize(header.second);
+      });
+}
 
 class Reader {
 public:
@@ -388,7 +410,14 @@ bool TieredCacheDatabase::storeEntry(
   if (responseData.size() > UINT32_MAX)
     return false;
 
-  Writer writer(responseData.size() + url.size() + 512);
+  // Reserve exactly what is written below, so that a response with many or
+  // long headers does not reallocate a buffer the size of its body.
+  const size_t encodedBlobSize =
+      sizeof(uint32_t) + sizeof(int64_t) + sizeof(uint16_t) +
+      encodedSize(requestMethod) + encodedSize(url) +
+      encodedSize(requestHeaders) + encodedSize(responseHeaders) +
+      sizeof(uint32_t) + responseData.size();
+  Writer writer(encodedBlobSize);
   writer.u32(blobVersion);
   writer.i64(static_cast<int64_t>(expiryTime));
   writer.u16(statusCode);
@@ -397,6 +426,7 @@ bool TieredCacheDatabase::storeEntry(
   writer.headers(requestHeaders);
   writer.headers(responseHeaders);
   writer.bytes(responseData);
+  CESIUM_ASSERT(writer.size() == encodedBlobSize);
   Blob blob = std::make_shared<const std::vector<std::byte>>(writer.release());
 
   std::lock_guard lock(_memoryMutex);
