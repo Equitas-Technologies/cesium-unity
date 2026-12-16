@@ -1,5 +1,6 @@
 #include "UnityExternals.h"
 
+#include "TieredCacheDatabase.h"
 #include "TracingCacheDatabase.h"
 #include "UnityEmscriptenAssetAccessor.h"
 #include "UnityPrepareRendererResources.h"
@@ -10,7 +11,6 @@
 #include <CesiumAsync/AsyncSystem.h>
 #include <CesiumAsync/CachingAssetAccessor.h>
 #include <CesiumAsync/GunzipAssetAccessor.h>
-#include <CesiumAsync/SqliteCache.h>
 #include <CesiumUtility/CreditSystem.h>
 
 #include <DotNet/CesiumForUnity/CesiumCreditSystem.h>
@@ -39,6 +39,8 @@
 #include <DotNet/UnityEditor/AssemblyReloadEvents.h>
 #endif
 
+#include <algorithm>
+
 using namespace CesiumUtility;
 using namespace Cesium3DTilesSelection;
 using namespace CesiumAsync;
@@ -51,6 +53,7 @@ namespace {
 std::shared_ptr<IAssetAccessor> pAccessor = nullptr;
 std::shared_ptr<ITaskProcessor> pTaskProcessor = nullptr;
 std::optional<AsyncSystem> asyncSystem;
+std::weak_ptr<TieredCacheDatabase> pRequestCache;
 
 #ifdef __EMSCRIPTEN__
 std::shared_ptr<UnityEmscriptenAssetAccessor> pWebRequestAccessor = nullptr;
@@ -71,11 +74,18 @@ void initializeExternals() {
   try {
     std::string tempPath =
         UnityEngine::Application::temporaryCachePath().ToStlString();
-    std::string cacheDBPath = tempPath + "/cesium-request-cache.sqlite";
-
-    int32_t requestsPerCachePrune =
-        CesiumForUnity::CesiumRuntimeSettings::requestsPerCachePrune();
-    uint64_t maxItems = CesiumForUnity::CesiumRuntimeSettings::maxItems();
+    TieredCacheDatabase::Options cacheOptions;
+    cacheOptions.directory = tempPath;
+    cacheOptions.memoryBytes =
+        uint64_t(std::max(
+            CesiumForUnity::CesiumRuntimeSettings::memoryCacheSizeMB(),
+            0))
+        << 20;
+    cacheOptions.diskBytes =
+        uint64_t(std::max(
+            CesiumForUnity::CesiumRuntimeSettings::diskCacheSizeMB(),
+            0))
+        << 20;
 
     pWebRequestAccessor =
 #ifdef __EMSCRIPTEN__
@@ -84,11 +94,13 @@ void initializeExternals() {
         std::make_shared<UnityWebRequestAssetAccessor>();
 #endif
 
-    std::shared_ptr<ICacheDatabase> pCacheDatabase =
-        std::make_shared<SqliteCache>(
-            spdlog::default_logger(),
-            cacheDBPath,
-            maxItems);
+    // The cache lasts only as long as the process, so no response is reused
+    // in a later session.
+    auto pTieredCache = std::make_shared<TieredCacheDatabase>(
+        spdlog::default_logger(),
+        cacheOptions);
+    pRequestCache = pTieredCache;
+    std::shared_ptr<ICacheDatabase> pCacheDatabase = std::move(pTieredCache);
 
     // Set CESIUM_CACHE_TRACE to record cache operations for Tools~/cache-sim.
     const std::string tracePath =
@@ -103,8 +115,7 @@ void initializeExternals() {
         std::make_shared<CachingAssetAccessor>(
             spdlog::default_logger(),
             pWebRequestAccessor,
-            std::move(pCacheDatabase),
-            requestsPerCachePrune));
+            std::move(pCacheDatabase)));
 
     pTaskProcessor = std::make_shared<UnityTaskProcessor>();
     asyncSystem.emplace(pTaskProcessor);
@@ -135,6 +146,11 @@ void initializeExternals() {
 namespace {
 
 void shutdownExternals() {
+  // Log while Unity can still receive it; the cache itself may outlive this.
+  if (std::shared_ptr<TieredCacheDatabase> pCache = pRequestCache.lock())
+    pCache->logStatistics();
+  pRequestCache.reset();
+
 #ifndef __EMSCRIPTEN__
   if (pWebRequestAccessor) {
     pWebRequestAccessor->failAllFutureRequests();

@@ -127,7 +127,8 @@ the ceiling.
 
 ## Scenarios in the output
 
-- `observed`: what the plugin's SQLite cache actually hit while recording.
+- `observed`: what the plugin's cache actually hit while recording (SQLite for
+  traces recorded before the tiered cache).
 - `sqlite-current`: a model of `SqliteCache`. It keeps every cacheable
   response, and every `--sqlite-prune-every` requests deletes the least
   recently used rows down to `maxItems`. It has no byte limit, so check
@@ -139,6 +140,21 @@ the ceiling.
   written to the LMDB tier in batches. `pending_hits` are lookups served from
   that buffer. An object already in the LMDB tier is not written again, and
   `l2_write_bytes` counts what was written.
+
+## Replay through the real cache
+
+The plugin's cache is `TieredCacheDatabase` (GDSF in memory, FIFO in LMDB).
+`native~/tests/TieredCache.cpp` replays a trace through it, with the same
+request sequence tilesim uses, and prints the hit ratio, where hits were
+served from, and lookup latencies. Build it with `-DCESIUM_UNITY_TESTS=ON`:
+
+```sh
+cmake --build <build-dir> --target TestTieredCache
+<build-dir>/TestTieredCache --replay traces/run3-tour.csv --memory-mb 128 --disk-mb 1024
+```
+
+Its hit ratio should match tilesim's `tiered,GDSF` row for the same sizes.
+Traces recorded after the switch report the tiered cache in `observed`.
 
 ## Limits
 

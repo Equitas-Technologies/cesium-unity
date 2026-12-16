@@ -5,9 +5,12 @@
 ##### Breaking Changes :mega:
 
 - Player builds for macOS now require macOS 11+ on Intel as well as Apple silicon. Previously, Intel players supported macOS 10.15+. Xcode 27 can no longer build for macOS 10.15.
+- The request cache no longer persists between sessions. Cached responses are discarded when the application exits, and in the Editor on each domain reload. The SQLite cache file that earlier versions left in `Application.temporaryCachePath` is deleted on startup.
+- `CesiumRuntimeSettings.maxItems` and `CesiumRuntimeSettings.requestsPerCachePrune` are obsolete and ignored. Use `memoryCacheSizeMB` and `diskCacheSizeMB` instead.
 
 ##### Additions :tada:
 
+- Replaced the SQLite request cache with a two-tier cache: a memory tier (128 MB by default) that keeps small, frequently requested responses, backed by a temporary LMDB file (1 GB by default) that holds what the memory tier evicts. Cache hits take about 2 µs instead of about 80 µs, and the cache no longer stalls for up to 240 ms while pruning. Set the sizes with `memoryCacheSizeMB` and `diskCacheSizeMB` in `CesiumRuntimeSettings`. WebGL and Universal Windows Platform builds use the memory tier alone.
 - Reduced the main-thread cost of tile selection by about 30% per frame by removing per-tile reference counting overhead and the full sort of the tile load queues.
 
 ##### Fixes :wrench:

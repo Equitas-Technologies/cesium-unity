@@ -558,8 +558,8 @@ namespace CesiumForUnity
 
             int length = test.Length;
 
-            int requestsPerCachePrune = CesiumRuntimeSettings.requestsPerCachePrune;
-            ulong maxItems = CesiumRuntimeSettings.maxItems;
+            int memoryCacheSizeMB = CesiumRuntimeSettings.memoryCacheSizeMB;
+            int diskCacheSizeMB = CesiumRuntimeSettings.diskCacheSizeMB;
 
             Cesium3DTilesetLoadFailureDetails tilesetDetails
                 = new Cesium3DTilesetLoadFailureDetails(tileset, Cesium3DTilesetLoadType.Unknown, 0, "");

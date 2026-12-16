@@ -147,8 +147,8 @@ namespace CesiumForUnity
             tokenWindow.RefreshExistingTokenList();
             tokenWindow.Close();
 
-            int requestsPerCachePrune = CesiumRuntimeSettings.requestsPerCachePrune;
-            ulong maxItems = CesiumRuntimeSettings.maxItems;
+            int memoryCacheSizeMB = CesiumRuntimeSettings.memoryCacheSizeMB;
+            int diskCacheSizeMB = CesiumRuntimeSettings.diskCacheSizeMB;
 
             Cesium3DTileset[] tilesets = UnityEngine.Object.FindObjectsOfType<Cesium3DTileset>();
             Cesium3DTileset tileset = tilesets[0];

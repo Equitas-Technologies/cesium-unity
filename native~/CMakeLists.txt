@@ -69,6 +69,26 @@ function(add_tidy)
 endfunction()
 add_tidy()
 
+# LMDB backs the disk tier of the request cache. The web and UWP players have
+# no suitable memory-mapped files, so they use the memory tier alone.
+if (NOT ${CMAKE_SYSTEM_NAME} MATCHES "^(Emscripten|WindowsStore)$")
+  set(CESIUM_UNITY_LMDB ON)
+  add_library(cesium-lmdb STATIC
+    extern/lmdb/libraries/liblmdb/mdb.c
+    extern/lmdb/libraries/liblmdb/midl.c)
+  target_include_directories(cesium-lmdb PUBLIC extern/lmdb/libraries/liblmdb)
+  # Keep LMDB's symbols out of the plugin's exports, so they cannot clash
+  # with another plugin's copy.
+  set_target_properties(cesium-lmdb PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    C_VISIBILITY_PRESET hidden)
+  if (NOT MSVC)
+    target_compile_options(cesium-lmdb PRIVATE -w)
+  endif()
+  find_package(Threads REQUIRED)
+  target_link_libraries(cesium-lmdb PUBLIC Threads::Threads)
+endif()
+
 if (${CMAKE_SYSTEM_NAME} STREQUAL "Emscripten")
   # Make sure we use the same compiler options as cesium-native. Yes, this is like
   # using a giant sledgehammer to pound in a tack. Watch your fingers.
@@ -226,6 +246,11 @@ target_link_libraries(
       swl-variant
 )
 
+if (CESIUM_UNITY_LMDB)
+  target_link_libraries(CesiumForUnityNative PRIVATE cesium-lmdb)
+  target_compile_definitions(CesiumForUnityNative PRIVATE CESIUM_UNITY_LMDB)
+endif()
+
 # cpp-httplib, as of v0.26.0, seems to be missing a required dependency on CoreServices on macOS, so add it here.
 if (${CMAKE_SYSTEM_NAME} STREQUAL "Darwin")
   target_link_libraries(
@@ -348,6 +373,9 @@ if (CMAKE_SYSTEM_NAME MATCHES "^(iOS|visionOS|Emscripten)$")
   endforeach()
   install(TARGETS tidy-static)
   set_target_properties(tidy-static PROPERTIES EXCLUDE_FROM_ALL 0 EXCLUDE_FROM_DEFAULT_BUILD 0)
+  if (CESIUM_UNITY_LMDB)
+    install(TARGETS cesium-lmdb ARCHIVE DESTINATION lib)
+  endif()
 endif()
 
 option(CESIUM_UNITY_TESTS "Build native bridge regression tests" OFF)
@@ -391,6 +419,17 @@ if(CESIUM_UNITY_TESTS)
   target_link_libraries(TestGeoJson PRIVATE CesiumVectorData)
   add_test(NAME GeoJsonCompletion COMMAND TestGeoJson)
   set_tests_properties(GeoJsonCompletion PROPERTIES TIMEOUT 10)
+  # Also replays a CESIUM_CACHE_TRACE trace: TestTieredCache --replay TRACE.csv
+  add_executable(TestTieredCache tests/TieredCache.cpp src/Runtime/TieredCacheDatabase.cpp)
+  target_compile_features(TestTieredCache PRIVATE cxx_std_20)
+  target_include_directories(TestTieredCache PRIVATE src/Runtime)
+  target_link_libraries(TestTieredCache PRIVATE CesiumAsync)
+  if (CESIUM_UNITY_LMDB)
+    target_link_libraries(TestTieredCache PRIVATE cesium-lmdb)
+    target_compile_definitions(TestTieredCache PRIVATE CESIUM_UNITY_LMDB)
+  endif()
+  add_test(NAME TieredCache COMMAND TestTieredCache)
+  set_tests_properties(TieredCache PROPERTIES TIMEOUT 30)
 endif()
 
 option(CESIUM_SHARED_METAL_TEXTURES "Prototype shared Metal texture uploads" OFF)

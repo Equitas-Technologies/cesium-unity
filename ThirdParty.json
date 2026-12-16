@@ -30,5 +30,11 @@
     "url": "https://github.com/htacg/tidy-html5",
     "version": "5.9.14-next",
     "license": ["HTML Tidy License"]
+  },
+  {
+    "name": "LMDB",
+    "url": "https://github.com/LMDB/lmdb",
+    "version": "0.9.36",
+    "license": ["OpenLDAP Public License 2.8"]
   }
 ]
