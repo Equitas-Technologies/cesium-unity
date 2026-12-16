@@ -341,15 +341,16 @@ bool writeRotations(
   return true;
 }
 
-const float LN_SCALE_MIN = -12.0f;
-const float LN_SCALE_MAX = 9.0f;
-const float LN_SCALE_ZERO = -30.0f;
-const float LN_SCALE_SCALE = 254.0f / (LN_SCALE_MAX - LN_SCALE_MIN);
-const float SCALE_ZERO = std::expf(LN_SCALE_ZERO);
+constexpr float LN_SCALE_MIN = -12.0f;
+constexpr float LN_SCALE_MAX = 9.0f;
+constexpr float LN_SCALE_SCALE = 254.0f / (LN_SCALE_MAX - LN_SCALE_MIN);
+// exp(-30), the smallest scale encoded as nonzero. std::exp is not constexpr,
+// so this is the value it returns, written out.
+constexpr float SCALE_ZERO = 0x1.a56e0cp-44f;
 
 uint8_t encodeScale(float scale) {
   if (scale < SCALE_ZERO) {
-    return 0.0f;
+    return 0;
   }
 
   float encoded = ((std::log(scale) - LN_SCALE_MIN) * LN_SCALE_SCALE) + 1.0f;
