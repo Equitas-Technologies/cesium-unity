@@ -9,6 +9,10 @@
 ##### Fixes :wrench:
 
 - Fixed Development player builds for visionOS, iOS and the Web failing at the install step when `CESIUM_VCPKG_RELEASE_ONLY` was set.
+- Fixed out-of-bounds and misaligned reads when loading malformed quantized-mesh terrain, composite (`cmpt`), instanced (`i3dm`), point cloud (`pnts`) and SPZ tiles.
+- Fixed a crash-prone parse of `Cache-Control` headers with a trailing comma or a malformed `max-age`.
+- Fixed the tile request cache leaving a read transaction open after each cache hit.
+- Fixed `KHR_texture_transform` being applied only to the first primitive that used a material.
 
 ## v1.27.0 - 2026-12-01
 
