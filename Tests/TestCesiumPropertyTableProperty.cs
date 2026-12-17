@@ -5015,6 +5015,33 @@ public class TestCesiumPropertyTableProperty
     }
 
     [Test]
+    public void GetStringReturnsNonAsciiStringValues()
+    {
+        // Non-ASCII characters take more bytes in UTF-8 than UTF-16 code units,
+        // and together these strings are more than 255 bytes in UTF-8, so the
+        // property's string offsets must be wider than 8 bits.
+        TestGltfModel model = new TestGltfModel();
+        string[] testValues = {
+            "héllo wörld",
+            "日本語のテキスト",
+            "emoji 🌍🚀",
+            new string('é', 150),
+            "after the long one"
+        };
+
+        CesiumPropertyTableProperty property = model.AddStringPropertyTableProperty(testValues);
+        Assert.That(property.status, Is.EqualTo(CesiumPropertyTablePropertyStatus.Valid));
+        Assert.That(property.size, Is.EqualTo(testValues.Length));
+
+        for (Int64 i = 0; i < testValues.Length; i++)
+        {
+            Assert.That(property.GetString(i, String.Empty), Is.EqualTo(testValues[i]));
+        }
+
+        model.Dispose();
+    }
+
+    [Test]
     public void GetStringConvertsBooleanValue()
     {
         TestGltfModel model = new TestGltfModel();
