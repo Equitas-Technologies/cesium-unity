@@ -178,8 +178,9 @@ namespace CesiumForUnity
         /// tileset metadata, so that returning to an area does not download it again.
         /// The cache has two tiers. The memory tier keeps the responses most worth keeping,
         /// favoring small responses that are requested often. The responses it evicts move
-        /// to the disk tier, a temporary file of the size given by <see cref="diskCacheSizeMB"/>
-        /// that is deleted when the application exits.
+        /// to the disk tier, a file of the size given by <see cref="diskCacheSizeMB"/>
+        /// that is deleted when the application exits, unless
+        /// <see cref="persistentRequestCache"/> is set.
         /// </para>
         /// <para>
         /// Raise this to serve more requests from memory, or lower it on devices with little
@@ -195,9 +196,10 @@ namespace CesiumForUnity
 
         [SerializeField]
         [Min(0)]
-        [Tooltip("The size, in megabytes, of the temporary file that holds responses evicted " +
-            "from the memory cache. The file is deleted when the application exits. " +
-            "Set to 0 to disable it. Must restart Unity to apply changes.")]
+        [Tooltip("The size, in megabytes, of the file that holds responses evicted " +
+            "from the memory cache. The file is deleted when the application exits, unless " +
+            "Persistent Request Cache is set. Set to 0 to disable it. " +
+            "Must restart Unity to apply changes.")]
         private int _diskCacheSizeMB = 1024;
 
         /// <summary>
@@ -206,10 +208,11 @@ namespace CesiumForUnity
         /// <remarks>
         /// <para>
         /// Responses evicted from the memory tier (see <see cref="memoryCacheSizeMB"/>) are
-        /// written to a temporary file in <see cref="Application.temporaryCachePath"/>. When
-        /// it is full, the oldest responses are removed first. Nothing in it outlives the
-        /// application: the file is deleted when the application exits, so cached content is
-        /// never reused across sessions.
+        /// written to a file in <see cref="Application.temporaryCachePath"/>. When
+        /// it is full, the oldest responses are removed first. By default nothing in it
+        /// outlives the application: the file is deleted when the application exits, so cached
+        /// content is never reused across sessions. Set <see cref="persistentRequestCache"/>
+        /// to keep it instead.
         /// </para>
         /// <para>
         /// Larger values help applications that return to many places in one session. In
@@ -222,6 +225,45 @@ namespace CesiumForUnity
         public static int diskCacheSizeMB
         {
             get => instance._diskCacheSizeMB;
+        }
+
+        [SerializeField]
+        [Tooltip("Whether to keep the disk cache when the application exits, so that later " +
+            "sessions reuse its responses. Leave this off when loading Google Photorealistic " +
+            "3D Tiles, which Google's policies forbid keeping beyond the session. " +
+            "Must restart Unity to apply changes.")]
+        private bool _persistentRequestCache = false;
+
+        /// <summary>
+        /// Whether the request cache's disk tier is kept between sessions.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// When this is set, the disk tier (see <see cref="diskCacheSizeMB"/>) is kept in
+        /// <c>cesium-request-cache.mdb</c> in <see cref="Application.temporaryCachePath"/>
+        /// when the application exits, and the next session reuses the responses in it.
+        /// Every response is written to the disk tier as soon as it is received, rather than
+        /// when the memory tier evicts it, and the application waits for the remaining writes
+        /// when it exits. The operating system may still delete the file to free space, as it
+        /// may delete anything in <see cref="Application.temporaryCachePath"/>.
+        /// </para>
+        /// <para>
+        /// Only one process can use the file at a time. If another process, such as a player
+        /// launched from the Editor, holds it, the cache uses a temporary file for that session.
+        /// The same happens in the Editor after a domain reload if the previous cache has not
+        /// yet been released.
+        /// </para>
+        /// <para>
+        /// Leave this off when loading content that may not be stored beyond the session that
+        /// requested it. For example, Google's Map Tiles API policies forbid keeping
+        /// Photorealistic 3D Tiles longer than that. The setting has no effect in WebGL or
+        /// Universal Windows Platform builds, which have no disk tier. The value is read when
+        /// Cesium for Unity starts, so changes apply after a restart.
+        /// </para>
+        /// </remarks>
+        public static bool persistentRequestCache
+        {
+            get => instance._persistentRequestCache;
         }
 
         [SerializeField]

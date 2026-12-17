@@ -560,6 +560,7 @@ namespace CesiumForUnity
 
             int memoryCacheSizeMB = CesiumRuntimeSettings.memoryCacheSizeMB;
             int diskCacheSizeMB = CesiumRuntimeSettings.diskCacheSizeMB;
+            bool persistentRequestCache = CesiumRuntimeSettings.persistentRequestCache;
 
             Cesium3DTilesetLoadFailureDetails tilesetDetails
                 = new Cesium3DTilesetLoadFailureDetails(tileset, Cesium3DTilesetLoadType.Unknown, 0, "");

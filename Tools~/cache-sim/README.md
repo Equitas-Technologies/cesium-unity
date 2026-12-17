@@ -143,8 +143,8 @@ the ceiling.
 
 ## Replay through the real cache
 
-The plugin's cache is `TieredCacheDatabase` (GDSF in memory, FIFO in LMDB).
-`native~/tests/TieredCache.cpp` replays a trace through it, with the same
+The plugin's cache is cesium-native's `TieredCacheDatabase` (GDSF in memory,
+FIFO in LMDB). `native~/tests/TieredCache.cpp` replays a trace through it, with the same
 request sequence tilesim uses, and prints the hit ratio, where hits were
 served from, and lookup latencies. Build it with `-DCESIUM_UNITY_TESTS=ON`:
 

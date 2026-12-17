@@ -149,6 +149,7 @@ namespace CesiumForUnity
 
             int memoryCacheSizeMB = CesiumRuntimeSettings.memoryCacheSizeMB;
             int diskCacheSizeMB = CesiumRuntimeSettings.diskCacheSizeMB;
+            bool persistentRequestCache = CesiumRuntimeSettings.persistentRequestCache;
 
             Cesium3DTileset[] tilesets = UnityEngine.Object.FindObjectsOfType<Cesium3DTileset>();
             Cesium3DTileset tileset = tilesets[0];

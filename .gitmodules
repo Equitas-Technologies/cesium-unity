@@ -17,6 +17,3 @@
 [submodule "Source/gsplat-unity"]
 	path = Source/gsplat-unity
 	url = https://github.com/CesiumGS/gsplat-unity.git
-[submodule "native~/extern/lmdb"]
-	path = native~/extern/lmdb
-	url = https://github.com/LMDB/lmdb.git

@@ -1,6 +1,6 @@
 #include "UnityExternals.h"
 
-#include "TieredCacheDatabase.h"
+#include "LegacyRequestCache.h"
 #include "TracingCacheDatabase.h"
 #include "UnityEmscriptenAssetAccessor.h"
 #include "UnityPrepareRendererResources.h"
@@ -11,6 +11,7 @@
 #include <CesiumAsync/AsyncSystem.h>
 #include <CesiumAsync/CachingAssetAccessor.h>
 #include <CesiumAsync/GunzipAssetAccessor.h>
+#include <CesiumAsync/TieredCacheDatabase.h>
 #include <CesiumUtility/CreditSystem.h>
 
 #include <DotNet/CesiumForUnity/CesiumCreditSystem.h>
@@ -40,6 +41,8 @@
 #endif
 
 #include <algorithm>
+#include <filesystem>
+#include <string>
 
 using namespace CesiumUtility;
 using namespace Cesium3DTilesSelection;
@@ -86,6 +89,14 @@ void initializeExternals() {
             CesiumForUnity::CesiumRuntimeSettings::diskCacheSizeMB(),
             0))
         << 20;
+    cacheOptions.persistent =
+        CesiumForUnity::CesiumRuntimeSettings::persistentRequestCache();
+
+#ifndef __EMSCRIPTEN__
+    removeLegacyRequestCache(std::filesystem::path(std::u8string(
+        reinterpret_cast<const char8_t*>(tempPath.data()),
+        tempPath.size())));
+#endif
 
     pWebRequestAccessor =
 #ifdef __EMSCRIPTEN__
@@ -94,8 +105,8 @@ void initializeExternals() {
         std::make_shared<UnityWebRequestAssetAccessor>();
 #endif
 
-    // The cache lasts only as long as the process, so no response is reused
-    // in a later session.
+    // Unless persistentRequestCache is set, the cache lasts only as long as
+    // the process, so no response is reused in a later session.
     auto pTieredCache = std::make_shared<TieredCacheDatabase>(
         spdlog::default_logger(),
         cacheOptions);
