@@ -98,8 +98,10 @@ namespace Reinterop
 
             string csResultImplementation = "";
             string csReturnImplementation = "return;";
+            string csReturnDisposed = "return;";
             if (invokeMethod.ReturnType.SpecialType != SpecialType.System_Void)
             {
+                csReturnDisposed = "return default;";
                 csResultImplementation = "var result = ";
                 csReturnImplementation = $"return {csReturnType.GetReturnValueConversionFromInteropType("result")}";
             }
@@ -145,8 +147,12 @@ namespace Reinterop
 
                         public unsafe {{csReturnType.GetFullyQualifiedName()}} Invoke({{string.Join(", ", invokeParameters)}})
                         {
+                            // A disposed delegate can still be invoked: C# multicast
+                            // delegates such as EditorApplication.update are invoked from
+                            // a snapshot, so a handler removed and disposed by an earlier
+                            // handler in the same pass is still called. Do nothing then.
                             if (_callbackFunction == null)
-                                throw new System.ObjectDisposedException("{{csType.Name}}");
+                                {{csReturnDisposed}}
 
                             unsafe
                             {

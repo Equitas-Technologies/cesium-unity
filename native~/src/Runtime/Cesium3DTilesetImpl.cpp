@@ -68,6 +68,7 @@ Cesium3DTilesetImpl::Cesium3DTilesetImpl(
       _lastUpdateResult(),
 #if UNITY_EDITOR
       _updateInEditorCallback(nullptr),
+      _pUpdateInEditorCallbackActive(),
 #endif
       _creditSystem(nullptr),
       _cameraManager(nullptr),
@@ -223,8 +224,16 @@ void Cesium3DTilesetImpl::OnEnable(
   // load.
   if (UnityEngine::Application::isEditor() &&
       !UnityEditor::EditorApplication::isPlaying()) {
-    this->_updateInEditorCallback = UnityEditor::CallbackFunction(
-        [this, tileset]() { this->UpdateInternal(tileset); });
+    this->StopUpdatingInEditor();
+
+    std::shared_ptr<bool> pActive = std::make_shared<bool>(true);
+    this->_pUpdateInEditorCallbackActive = pActive;
+    this->_updateInEditorCallback =
+        UnityEditor::CallbackFunction([this, tileset, pActive]() {
+          if (*pActive) {
+            this->UpdateInternal(tileset);
+          }
+        });
     UnityEditor::EditorApplication::update(
         UnityEditor::EditorApplication::update() +
         this->_updateInEditorCallback);
@@ -235,13 +244,7 @@ void Cesium3DTilesetImpl::OnEnable(
 void Cesium3DTilesetImpl::OnDisable(
     const DotNet::CesiumForUnity::Cesium3DTileset& tileset) {
 #if UNITY_EDITOR
-  if (this->_updateInEditorCallback != nullptr) {
-    UnityEditor::EditorApplication::update(
-        UnityEditor::EditorApplication::update() -
-        this->_updateInEditorCallback);
-    this->_updateInEditorCallback.Dispose();
-    this->_updateInEditorCallback = nullptr;
-  }
+  this->StopUpdatingInEditor();
 #endif
 
   this->_creditSystem = nullptr;
@@ -249,6 +252,30 @@ void Cesium3DTilesetImpl::OnDisable(
 
   this->DestroyTileset(tileset);
 }
+
+#if UNITY_EDITOR
+void Cesium3DTilesetImpl::StopUpdatingInEditor() {
+  if (this->_pUpdateInEditorCallbackActive) {
+    *this->_pUpdateInEditorCallbackActive = false;
+    this->_pUpdateInEditorCallbackActive.reset();
+  }
+
+  if (this->_updateInEditorCallback != nullptr) {
+    UnityEditor::EditorApplication::update(
+        UnityEditor::EditorApplication::update() -
+        this->_updateInEditorCallback);
+    // Don't Dispose the callback here. EditorApplication.update is a multicast
+    // delegate, and Unity invokes a snapshot of it. When this runs from an
+    // earlier handler in the same pass (an Edit Mode test or another editor
+    // script disabling or destroying the tileset), Unity still calls this
+    // callback afterwards. Bindings generated before the Reinterop change for
+    // this threw ObjectDisposedException for a disposed callback. The cleared
+    // active flag makes that late call a no-op either way, and the callback's
+    // finalizer releases the native function once Unity drops it.
+    this->_updateInEditorCallback = nullptr;
+  }
+}
+#endif
 
 void Cesium3DTilesetImpl::RecreateTileset(
     const DotNet::CesiumForUnity::Cesium3DTileset& tileset) {

@@ -98,7 +98,13 @@ private:
   std::unique_ptr<Cesium3DTilesSelection::Tileset> _pTileset;
   Cesium3DTilesSelection::ViewUpdateResult _lastUpdateResult;
 #if UNITY_EDITOR
+  void StopUpdatingInEditor();
+
   DotNet::UnityEditor::CallbackFunction _updateInEditorCallback;
+  // Cleared when _updateInEditorCallback is unregistered. Unity can still
+  // invoke an unregistered callback later in the same update pass, so the
+  // callback checks this before touching the tileset.
+  std::shared_ptr<bool> _pUpdateInEditorCallbackActive;
 #endif
   DotNet::CesiumForUnity::CesiumCreditSystem _creditSystem;
   DotNet::CesiumForUnity::CesiumCameraManager _cameraManager;
