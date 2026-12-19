@@ -20,6 +20,7 @@
 - Fixed a crash-prone parse of `Cache-Control` headers with a trailing comma or a malformed `max-age`.
 - Fixed the tile request cache leaving a read transaction open after each cache hit.
 - Fixed `KHR_texture_transform` being applied only to the first primitive that used a material.
+- Fixed building the Editor plug-in from a clean checkout, which failed after compiling the scripts with a `DirectoryNotFoundException` for `ReinteropGenerate~/bin/editor/build.stamp`.
 
 ## v1.27.0 - 2026-12-01
 

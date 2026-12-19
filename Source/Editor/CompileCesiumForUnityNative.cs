@@ -322,7 +322,10 @@ namespace CesiumForUnity
             if (File.Exists(dll) && File.Exists(stampPath) && File.ReadAllText(stampPath) == stamp)
                 return dll;
 
-            File.Delete(stampPath);
+            // Unity's Mono throws if the directory doesn't exist yet, as in a
+            // clean checkout.
+            if (File.Exists(stampPath))
+                File.Delete(stampPath);
             var start = new ProcessStartInfo(dotnet)
             {
                 WorkingDirectory = package,
