@@ -806,10 +806,8 @@ void loadPrimitive(
     colorByteOffset = stride;
     stride += sizeof(uint32_t);
   }
-  stride += std::accumulate(
-      texCoordSizes,
-      texCoordSizes + numTexCoords,
-      size_t{0});
+  stride +=
+      std::accumulate(texCoordSizes, texCoordSizes + numTexCoords, size_t{0});
 
   const int64_t outputCount =
       computeFlatNormals ? indexCount : positionView.size();

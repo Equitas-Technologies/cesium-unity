@@ -5,9 +5,9 @@
 #include <spdlog/spdlog.h>
 
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <ctime>
-#include <cstdint>
 #include <filesystem>
 #include <numeric>
 #include <string_view>
@@ -80,8 +80,8 @@ uint64_t TracingCacheDatabase::hashKey(const std::string& key) {
   return hash;
 }
 
-std::string
-TracingCacheDatabase::tracePathFromEnvironment(const std::string& defaultDirectory) {
+std::string TracingCacheDatabase::tracePathFromEnvironment(
+    const std::string& defaultDirectory) {
   const char* value = std::getenv("CESIUM_CACHE_TRACE");
   if (value == nullptr || value[0] == '\0') {
     return std::string();
