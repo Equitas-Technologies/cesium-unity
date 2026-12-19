@@ -68,8 +68,9 @@ namespace Build
                                 Thread.Sleep(1);
                         }
 
-                        output = reader.ReadLine();
-                        if (output != null)
+                        // Print everything written after the last read, which
+                        // includes the compiler errors when compilation fails.
+                        while ((output = reader.ReadLine()) != null)
                             Console.WriteLine(output);
                     }
 

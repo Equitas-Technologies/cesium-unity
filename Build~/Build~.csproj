@@ -5,6 +5,8 @@
     <TargetFramework>net9.0</TargetFramework>
     <RootNamespace>Build</RootNamespace>
     <Nullable>enable</Nullable>
+    <!-- global.json pins a newer SDK, which may be the only runtime installed. -->
+    <RollForward>Major</RollForward>
   </PropertyGroup>
 
   <ItemGroup>
