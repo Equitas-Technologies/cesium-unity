@@ -1,0 +1,60 @@
+#pragma once
+
+// This header is force-included into every C++ file of the build (see
+// CesiumUnityTracing.h), so it includes nothing. Including standard headers
+// here would put them ahead of each file's own configuration, such as
+// _USE_MATH_DEFINES, which MSVC's <cmath> reads only the first time.
+
+struct UnityProfilerMarkerDesc;
+
+namespace CesiumForUnityNative {
+namespace UnityProfiler {
+
+// A Unity Profiler marker for native code. Create one per call site, as a
+// function-local static, so that it is set up only once. CESIUM_TRACE does
+// this (see CesiumUnityTracing.h). Markers are never destroyed, so a thread
+// still running during shutdown can't use one after it's gone.
+//
+// Markers and scopes do nothing until Unity has handed the plugin its
+// profiler interface, and nothing in players that have no profiler.
+class Marker {
+public:
+  // A few cesium-native traces append the image size to their name ("copy
+  // image 256x256x4x1"). That suffix is dropped so that each call site is
+  // one marker.
+  explicit Marker(const char* name) noexcept;
+  const UnityProfilerMarkerDesc* get() const noexcept;
+
+  Marker(const Marker&) = delete;
+  Marker& operator=(const Marker&) = delete;
+
+private:
+  const char* _name;
+  // Accessed atomically (std::atomic_ref) in UnityProfiler.cpp.
+  mutable const UnityProfilerMarkerDesc* _pDesc;
+};
+
+class Scope {
+public:
+  explicit Scope(const Marker& marker) noexcept;
+  ~Scope() noexcept;
+
+  Scope(const Scope&) = delete;
+  Scope& operator=(const Scope&) = delete;
+
+private:
+  const UnityProfilerMarkerDesc* _pDesc;
+};
+
+// A trace name as a C string, from a string literal or a std::string (or
+// anything else with c_str()), without naming std::string here.
+inline const char* traceName(const char* name) noexcept { return name; }
+template <typename T> const char* traceName(const T& name) noexcept {
+  return name.c_str();
+}
+
+// Whether Unity provided the profiler interface.
+bool isAvailable() noexcept;
+
+} // namespace UnityProfiler
+} // namespace CesiumForUnityNative

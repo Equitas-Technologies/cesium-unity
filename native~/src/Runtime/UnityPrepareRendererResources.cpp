@@ -28,6 +28,7 @@
 #include <CesiumGltfReader/GltfReader.h>
 #include <CesiumImage/ImageDecoder.h>
 #include <CesiumUtility/ScopeGuard.h>
+#include <CesiumUtility/Tracing.h>
 
 #include <DotNet/CesiumForUnity/Cesium3DTileInfo.h>
 #include <DotNet/CesiumForUnity/Cesium3DTileset.h>
@@ -1474,6 +1475,7 @@ UnityPrepareRendererResources::prepareInLoadThread(
     TileLoadResult&& tileLoadResult,
     const glm::dmat4& transform,
     const std::any& rendererOptions) {
+  CESIUM_TRACE("Cesium::prepareInLoadThread");
 
   CesiumGltf::Model* pModel =
       std::get_if<CesiumGltf::Model>(&tileLoadResult.contentKind);
@@ -2011,6 +2013,7 @@ void releaseUploadedImagePixels(Model& model) {
 void* UnityPrepareRendererResources::prepareInMainThread(
     Cesium3DTilesSelection::Tile& tile,
     void* pLoadThreadResult_) {
+  CESIUM_TRACE("Cesium::prepareInMainThread");
 #ifdef CESIUM_PROFILE_UPLOADS
   UploadProfile profile{"tile"};
 #endif

@@ -543,6 +543,21 @@ namespace CesiumForUnity
             }, cpu);
         }
 
+        // This Editor's PluginAPI folder: Unity.app/Contents/Resources/PluginAPI
+        // on macOS, Editor/Data/PluginAPI on Windows and Linux.
+        private static string GetPluginApiDirectory()
+        {
+            string contents = EditorApplication.applicationContentsPath;
+            foreach (string candidate in new[] {
+                Path.Combine(contents, "PluginAPI"),
+                Path.Combine(contents, "Resources", "PluginAPI") })
+            {
+                if (File.Exists(Path.Combine(candidate, "IUnityProfiler.h")))
+                    return Path.GetFullPath(candidate);
+            }
+            return null;
+        }
+
         public static LibraryToBuild GetLibraryToBuild(PlatformToBuild platform, LibraryCpuArchitecture? cpu = null)
         {
             string sourceFilename = GetSourceFilePathName();
@@ -567,6 +582,17 @@ namespace CesiumForUnity
 
             if (IsEditor(platform))
                 library.ExtraConfigureArgs.Add("-DEDITOR=on");
+
+            // Unity Profiler markers go only into the Editor and Development
+            // players. A non-Development player contains no profiler code.
+            bool profiler = IsEditor(platform) || platform.isDevelopment;
+            library.ExtraConfigureArgs.Add(profiler ? "-DCESIUM_UNITY_PROFILER=ON" : "-DCESIUM_UNITY_PROFILER=OFF");
+
+            // The markers include Unity's plugin headers. Use the ones from this
+            // Editor rather than whichever Editor CMake would find.
+            string pluginApi = profiler ? GetPluginApiDirectory() : null;
+            if (pluginApi != null)
+                library.ExtraConfigureArgs.Add($"-DUNITY_PLUGIN_API_DIR=\"{pluginApi}\"");
 
             if (platform.platformGroup == BuildTargetGroup.Android)
             {
@@ -754,6 +780,17 @@ namespace CesiumForUnity
 
         // Reinterop runs after player script compilation, after the
         // placeholder import. Compute the key here, never during preprocessing.
+        // A player's build folder: build-<group>[-<sdk>][-<cpu>]-<configuration>-<key>.
+        // The variant key already covers the target, CPU and configuration, so
+        // the name shows only the configuration and the key's first 8 digits.
+        // MSBuild's file tracker can't write paths over 260 characters, even with
+        // Windows long paths on, and cesium-native's nested projects add about 130
+        // characters below this folder, so the name is kept short.
+        internal static string PlayerBuildDirectory(string baseDirectory, string configuration, string variantKey)
+        {
+            return $"{baseDirectory}-{configuration}-{variantKey.Substring(0, Math.Min(8, variantKey.Length))}";
+        }
+
         internal static string VariantKey(LibraryToBuild library, string generation = null)
         {
             string generated = Path.Combine(library.SourceDirectory, library.GeneratedDirectoryName);
@@ -861,7 +898,7 @@ namespace CesiumForUnity
             bool player = library.Platform != BuildTarget.NoTarget;
             if (player)
             {
-                library.BuildDirectory += $"-{library.Platform}-{library.Configuration}-{VariantKey(library, generation)}";
+                library.BuildDirectory = PlayerBuildDirectory(library.BuildDirectory, library.Configuration, VariantKey(library, generation));
                 library.CacheDirectory = Path.Combine(library.BuildDirectory, "artifacts");
                 if (!useContainer && Directory.Exists(library.CacheDirectory))
                     Directory.Delete(library.CacheDirectory, true);
