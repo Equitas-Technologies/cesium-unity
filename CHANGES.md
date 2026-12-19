@@ -22,6 +22,7 @@
 - Fixed `KHR_texture_transform` being applied only to the first primitive that used a material.
 - Fixed the package failing to compile in Unity 6 projects that don't include Unity UI (`com.unity.ugui`). The package now depends on it.
 - Fixed building the Editor plug-in from a clean checkout, which failed after compiling the scripts with a `DirectoryNotFoundException` for `ReinteropGenerate~/bin/editor/build.stamp`.
+- Added `combine-packages` and `verify-package` to the `Build~` tool. Packages built only on macOS have no bindings or native library for the Windows Editor, and failed to compile there with hundreds of errors. `combine-packages` merges packages built on each OS, and `package`, `combine-packages` and CI now check that a package has the generated bindings and native library for every Editor and player it should support.
 
 ## v1.27.0 - 2026-12-01
 

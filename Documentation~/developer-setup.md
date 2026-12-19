@@ -180,3 +180,41 @@ Simulator configurations. It includes separate ARM64 native archives under
 `Plugins/VisionOS/xros` and `Plugins/VisionOS/xrsimulator`. Unity selects the
 matching archives from the Player Settings SDK selection. Do not reuse iOS
 libraries for either SDK.
+
+## Packages for more than one Editor {#combining-packages}
+
+A package carries generated Reinterop bindings in place of the generator, and
+each slice of them is guarded for the Editor or player it was built for.
+`--platform Editor` produces only the Editor of the machine that runs it:
+bindings guarded by `UNITY_EDITOR_OSX` and `libCesiumForUnityNative.dylib` on
+macOS, `UNITY_EDITOR_WIN` and `CesiumForUnityNative.dll` on Windows. A package
+built only on a Mac therefore fails to compile in the Windows Editor, with
+hundreds of missing-type errors.
+
+To support another Editor, build its package on that OS from the same commit,
+then merge the packages. The first package is the base: its files win, and the
+other packages add their own files and append their generated bindings.
+
+```bash
+dotnet run --project Build~ combine-packages \
+  --output com.cesium.unity-combined.tgz \
+  --editor macOS --editor Windows --player visionOS \
+  com.cesium.unity-macos-visionos.tgz com.cesium.unity-windows-editor.tgz
+```
+
+The `--editor` and `--player` options name what the result must support.
+`combine-packages` refuses to merge packages that both contain the same Editor
+or player, and writes a `.meta` file for an Editor native library that lacks
+one. It then checks the merged package before writing it: every requested
+Editor and player must have its generated bindings and a native library with a
+`.meta` file, and the Editors' bindings must match, which they only do when the
+packages were built from the same commit. To check a package you already have, including one embedded
+in a project's `Packages` folder, use:
+
+```bash
+dotnet run --project Build~ verify-package path/to/com.cesium.unity \
+  --editor macOS --editor Windows --player visionOS
+```
+
+`package` runs the same check on its own output, and CI runs it on the
+combined package for every Editor and player.

@@ -112,15 +112,10 @@ namespace Build
                     });
 
                     Console.WriteLine("**** Adding generated files (for the Editor) to the package");
-                    string platformEditorConditional = "UNITY_EDITOR";
-                    if (OperatingSystem.IsWindows())
-                        platformEditorConditional = "UNITY_EDITOR_WIN";
-                    else if (OperatingSystem.IsMacOS())
-                        platformEditorConditional = "UNITY_EDITOR_OSX";
-                    else if (OperatingSystem.IsLinux())
-                        platformEditorConditional = "UNITY_EDITOR_LINUX";
-
-                    AddGeneratedFiles(platformEditorConditional, generatedPath, outputGeneratedPath);
+                    // Bindings and the native library are for this machine's
+                    // Editor only. Packages from other OSes are merged with
+                    // `combine-packages` for a package that supports their Editors.
+                    AddGeneratedFiles(PackageLayout.HostEditor().Condition, generatedPath, outputGeneratedPath);
 
                     // Clean the generated code directories.
                     Directory.Delete(generatedPath, true);
@@ -213,7 +208,7 @@ namespace Build
                     });
 
                     Console.WriteLine("**** Adding generated files (for the UWP Player) to the package");
-                    AddGeneratedFiles("!UNITY_EDITOR && UNITY_WSA", generatedPath, outputGeneratedPath);
+                    AddGeneratedFiles(PackageLayout.GetPlayer("UWP").Condition, generatedPath, outputGeneratedPath);
 
                     // Clean the generated code directory.
                     Directory.Delete(generatedPath, true);
@@ -236,7 +231,7 @@ namespace Build
                     });
 
                     Console.WriteLine("**** Adding generated files (for the Windows Player) to the package");
-                    AddGeneratedFiles("!UNITY_EDITOR && UNITY_STANDALONE_WIN", generatedPath, outputGeneratedPath);
+                    AddGeneratedFiles(PackageLayout.GetPlayer("Windows").Condition, generatedPath, outputGeneratedPath);
 
                     // Clean the generated code directory.
                     Directory.Delete(generatedPath, true);
@@ -259,7 +254,7 @@ namespace Build
                     });
 
                     Console.WriteLine("**** Adding generated files (for the Android Player) to the package");
-                    AddGeneratedFiles("!UNITY_EDITOR && UNITY_ANDROID", generatedPath, outputGeneratedPath);
+                    AddGeneratedFiles(PackageLayout.GetPlayer("Android").Condition, generatedPath, outputGeneratedPath);
 
                     // Clean the generated code directory.
                     Directory.Delete(generatedPath, true);
@@ -283,7 +278,7 @@ namespace Build
                     });
 
                     Console.WriteLine("**** Adding generated files (for the Web Player) to the package");
-                    AddGeneratedFiles("!UNITY_EDITOR && UNITY_WEBGL", generatedPath, outputGeneratedPath);
+                    AddGeneratedFiles(PackageLayout.GetPlayer("Web").Condition, generatedPath, outputGeneratedPath);
 
                     // Clean the generated code directory.
                     Directory.Delete(generatedPath, true);
@@ -306,7 +301,7 @@ namespace Build
                     });
 
                     Console.WriteLine("**** Adding generated files (for the Linux Player) to the package");
-                    AddGeneratedFiles("!UNITY_EDITOR && UNITY_STANDALONE_LINUX", generatedPath, outputGeneratedPath);
+                    AddGeneratedFiles(PackageLayout.GetPlayer("Linux").Condition, generatedPath, outputGeneratedPath);
 
                     // Clean the generated code directory.
                     Directory.Delete(generatedPath, true);
@@ -329,7 +324,7 @@ namespace Build
                     });
 
                     Console.WriteLine("**** Adding generated files (for the macOS Player) to the package");
-                    AddGeneratedFiles("!UNITY_EDITOR && UNITY_STANDALONE_OSX", generatedPath, outputGeneratedPath);
+                    AddGeneratedFiles(PackageLayout.GetPlayer("macOS").Condition, generatedPath, outputGeneratedPath);
 
                     // Clean the generated code directory.
                     Directory.Delete(generatedPath, true);
@@ -352,7 +347,7 @@ namespace Build
                     });
 
                     Console.WriteLine("**** Adding generated files (for the iOS Player) to the package");
-                    AddGeneratedFiles("!UNITY_EDITOR && UNITY_IOS", generatedPath, outputGeneratedPath);
+                    AddGeneratedFiles(PackageLayout.GetPlayer("iOS").Condition, generatedPath, outputGeneratedPath);
 
                     // Clean the generated code directory.
                     Directory.Delete(generatedPath, true);
@@ -383,7 +378,7 @@ namespace Build
                                 !Directory.EnumerateFiles(generatedPath, "*.cs", SearchOption.AllDirectories).Any())
                                 throw new InvalidOperationException("The visionOS device build did not generate Reinterop bindings.");
 
-                            AddGeneratedFiles("!UNITY_EDITOR && UNITY_VISIONOS", generatedPath, outputGeneratedPath);
+                            AddGeneratedFiles(PackageLayout.GetPlayer("visionOS").Condition, generatedPath, outputGeneratedPath);
                         }
 
                         // Unity can reuse the device's managed build for the simulator.
@@ -395,6 +390,18 @@ namespace Build
 
                 Console.WriteLine("**** Copying the rest of the package");
                 CopyPackageContents(Utility.PackageRoot, outputPackagePath);
+                PackageLayout.WriteMissingEditorLibraryMetas(outputPackagePath, Console.Out);
+
+                Console.WriteLine("**** Verifying the package's generated bindings and native libraries");
+                List<PackageLayout.Slice> built = options.Platforms
+                    .Where(p => p != "Editor")
+                    .Select(PackageLayout.GetPlayer)
+                    .ToList();
+                if (options.Platforms.Contains("Editor"))
+                    built.Add(PackageLayout.HostEditor());
+                List<string> problems = VerifyPackage.Run(outputPackagePath, built, Console.Out);
+                if (problems.Count > 0)
+                    throw new InvalidOperationException("The package is incomplete:" + Environment.NewLine + string.Join(Environment.NewLine, problems));
 
                 Console.WriteLine("**** Building the package");
                 unity.Run(new[]

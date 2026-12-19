@@ -839,6 +839,19 @@ jobs:
           export NAME=$(jq -r ".name" $GITHUB_WORKSPACE/package.json)
           export VERSION=$(jq -r ".version" $GITHUB_WORKSPACE/package.json)
           tar czf $NAME-$VERSION.tgz package
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Verify every Editor and player in the combined package
+        # Tests run against the source checkout, where the Reinterop generator
+        # runs. The package ships generated bindings instead, so an Editor or
+        # player whose bindings or native library didn't make it into the merge
+        # only fails once someone installs the package.
+        run: |
+          dotnet run --project Build~ -- verify-package combine/merged/*.tgz \
+            --editor Windows --editor macOS --editor Linux \
+            --player Windows --player UWP --player Android --player Web \
+            --player Linux --player macOS --player iOS --player visionOS
       - name: Print SHA256 of combined package
         run: |
           cd combine/merged
