@@ -132,6 +132,19 @@ namespace Build
                         "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
                     };
 
+                    // Build with this Editor's plugin headers. They are copied into
+                    // the package so that the Linux container build can see them.
+                    string? pluginApi = unity.PluginApiPath;
+                    if (pluginApi == null)
+                        throw new Exception($"Unity's PluginAPI folder was not found next to {unity.ExecutablePath}.");
+                    string pluginApiCopy = Path.Combine(Utility.PackageRoot, "native~", "build-plugin-api");
+                    if (Directory.Exists(pluginApiCopy))
+                        Directory.Delete(pluginApiCopy, true);
+                    Directory.CreateDirectory(pluginApiCopy);
+                    foreach (string header in Directory.GetFiles(pluginApi, "*.h"))
+                        File.Copy(header, Path.Combine(pluginApiCopy, Path.GetFileName(header)));
+                    configureArgs.Add("-DUNITY_PLUGIN_API_DIR=" + pluginApiCopy);
+
                     List<string> buildArgs = new List<string>()
                     {
                         "--build",

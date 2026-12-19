@@ -36,8 +36,27 @@ if(NOT EXISTS "${REINTEROP_SNAPSHOT}/src/initializeReinterop.cpp" OR
     "or set REINTEROP_GENERATED_DIRECTORY to their generated directory.")
 endif()
 
+# Unity Profiler markers are for the Editor and Development players. A
+# Release or MinSizeRel player build leaves them out unless asked for.
+if(EDITOR OR NOT CMAKE_BUILD_TYPE MATCHES "^(Release|MinSizeRel)$")
+  set(_cesiumUnityProfilerDefault ON)
+else()
+  set(_cesiumUnityProfilerDefault OFF)
+endif()
+option(CESIUM_UNITY_PROFILER "Whether CESIUM_TRACE scopes, in cesium-native and here, become Unity Profiler samples." ${_cesiumUnityProfilerDefault})
+
 if (CESIUM_TRACING_ENABLED)
     add_compile_definitions(CESIUM_TRACING_ENABLED=1)
+elseif (CESIUM_UNITY_PROFILER)
+    # Replace cesium-native's tracing macros with Unity Profiler markers in
+    # every C++ file, cesium-native's included (see CesiumUnityTracing.h).
+    set(CESIUM_UNITY_TRACING_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/src/UnityProfiler/CesiumUnityTracing.h")
+    add_compile_definitions(CESIUM_OVERRIDE_TRACING=1)
+    if (MSVC)
+        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/FI${CESIUM_UNITY_TRACING_HEADER}>")
+    else()
+        add_compile_options("$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:SHELL:-include \"${CESIUM_UNITY_TRACING_HEADER}\">")
+    endif()
 endif()
 
 # In Debug builds on Windows, the default _ITERATOR_DEBUG_LEVEL=2 makes things _really_ slow,
@@ -181,6 +200,27 @@ add_subdirectory(extern/cesium-native)
 # Don't build the cesium-native tests by default.
 set_target_properties(cesium-native-tests PROPERTIES EXCLUDE_FROM_ALL 1 EXCLUDE_FROM_DEFAULT_BUILD 1)
 
+if (CESIUM_UNITY_PROFILER AND NOT CESIUM_TRACING_ENABLED)
+  # Unity's native plugin API headers (IUnityInterface.h, IUnityProfiler.h) ship
+  # with every Unity Editor, in its PluginAPI folder. The Editor and Build~ pass
+  # their own; otherwise ask the Unity CLI for the installed Editors.
+  include("${CMAKE_CURRENT_SOURCE_DIR}/FindUnityPluginAPI.cmake")
+
+  # The bridge to Unity's profiler. CesiumUtility links it because the
+  # CESIUM_TRACE macros in every cesium-native library refer to it.
+  add_library(CesiumUnityProfiler STATIC src/UnityProfiler/UnityProfiler.cpp src/UnityProfiler/UnityProfiler.h src/UnityProfiler/CesiumUnityTracing.h)
+  target_include_directories(CesiumUnityProfiler PUBLIC src/UnityProfiler)
+  target_include_directories(CesiumUnityProfiler SYSTEM PRIVATE "${UNITY_PLUGIN_API_DIR}")
+  set_target_properties(CesiumUnityProfiler PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+  if (CMAKE_SYSTEM_NAME MATCHES "^(iOS|visionOS|Emscripten)$")
+    target_compile_definitions(CesiumUnityProfiler PRIVATE CESIUM_FOR_UNITY_STATIC_PLUGIN=1)
+  endif()
+  if (CMAKE_SYSTEM_NAME MATCHES "^(iOS|visionOS)$")
+    target_compile_definitions(CesiumUnityProfiler PRIVATE CESIUM_FOR_UNITY_REGISTER_PLUGIN=1)
+  endif()
+  target_link_libraries(CesiumUtility PUBLIC CesiumUnityProfiler)
+endif()
+
 # Enum flags is a header-only library without a CMakeLists.txt
 file(GLOB ENUM_FLAGS_HEADERS ${CMAKE_CURRENT_LIST_DIR}/extern/enum-flags/include/*.hpp)
 add_library(enum-flags INTERFACE ${ENUM_FLAGS_HEADERS})
@@ -201,6 +241,14 @@ else()
 endif()
 
 reinterop_guard_publication(CesiumForUnityNative "${REINTEROP_SNAPSHOT_GENERATION}")
+
+if (TARGET CesiumUnityProfiler)
+  target_link_libraries(CesiumForUnityNative PRIVATE CesiumUnityProfiler)
+elseif (CMAKE_SYSTEM_NAME MATCHES "^(iOS|visionOS)$")
+  # NativePluginRegistration.cs calls this only in Development players, but a
+  # Development player can use a library built without the profiler.
+  target_sources(CesiumForUnityNative PRIVATE src/UnityProfiler/RegisterUnityPluginStub.cpp)
+endif()
 
 target_sources(
   CesiumForUnityNative
@@ -303,6 +351,9 @@ if(NOT EDITOR)
   elseif(APPLE)
     target_link_options(CesiumForUnityNative PRIVATE "$<${final}:-Wl,-dead_strip>")
     if(plugin_type STREQUAL "SHARED_LIBRARY")
+      # Relink, and so rerun the script, when the script changes.
+      set_property(TARGET CesiumForUnityNative APPEND PROPERTY
+        LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ApplePlayerSymbols.cmake")
       add_custom_command(TARGET CesiumForUnityNative POST_BUILD
         COMMAND "${CMAKE_COMMAND}" "-Dprofile=$<CONFIG>"
                 "-Dplugin=$<TARGET_FILE:CesiumForUnityNative>"
@@ -312,8 +363,7 @@ if(NOT EDITOR)
   elseif(NOT CESIUM_TARGET_WASM)
     target_compile_options(CesiumForUnityNative PRIVATE
       "$<${final}:-ffunction-sections;-fdata-sections>")
-    target_link_options(CesiumForUnityNative PRIVATE "$<${final}:-Wl,--gc-sections>"
-      "$<$<CONFIG:MinSizeRel>:-Wl,-s>")
+    target_link_options(CesiumForUnityNative PRIVATE "$<${final}:-Wl,--gc-sections;-Wl,-s>")
   endif()
 endif()
 
@@ -354,6 +404,9 @@ if (CMAKE_SYSTEM_NAME MATCHES "^(iOS|visionOS|Emscripten)$")
     endif()
   endforeach()
   install(TARGETS tidy-static)
+  if (TARGET CesiumUnityProfiler)
+    install(TARGETS CesiumUnityProfiler ARCHIVE DESTINATION lib)
+  endif()
   set_target_properties(tidy-static PROPERTIES EXCLUDE_FROM_ALL 0 EXCLUDE_FROM_DEFAULT_BUILD 0)
 endif()
 

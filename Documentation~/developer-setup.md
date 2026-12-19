@@ -100,8 +100,20 @@ When you build and run a standalone game (i.e. with File -> Build Settings... or
 
 For source builds, **Project Settings → Cesium Native Player** selects the
 native player profile. Set `CESIUM_NATIVE_PROFILE=Speed` or
-`CESIUM_NATIVE_PROFILE=Size` to override the project setting in CI. Both use
-optimized code with symbols in Development builds.
+`CESIUM_NATIVE_PROFILE=Size` to override the project setting in CI.
+
+| Profile | Development player | Other players |
+|---|---|---|
+| Existing (default) | Debug | Release |
+| Speed | RelWithDebInfo | Release |
+| Size | RelWithDebInfo | MinSizeRel |
+| Debug | Debug | not allowed |
+
+Players that aren't Development builds are always optimized (`-O3` or `-Os`;
+`/O2` or `/O1` with MSVC) and carry no debug symbols. They also leave out the
+Unity Profiler markers (`CESIUM_UNITY_PROFILER=OFF`). The Editor and
+Development players include the markers, which show Cesium's work in the
+**Cesium** category of the Profiler.
 
 macOS player builds and the package builder target macOS 11.0 (Big Sur) for
 both slices, because Xcode 27 no longer builds for Catalina. Set

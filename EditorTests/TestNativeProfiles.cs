@@ -11,7 +11,7 @@ using Builder = CesiumForUnity.CompileCesiumForUnityNative;
 public class TestNativeProfiles
 {
     [TestCase(true, "Existing", "Debug")]
-    [TestCase(false, "Existing", "RelWithDebInfo")]
+    [TestCase(false, "Existing", "Release")]
     [TestCase(true, "Speed", "RelWithDebInfo")]
     [TestCase(true, "Size", "RelWithDebInfo")]
     [TestCase(true, "Debug", "Debug")]
@@ -20,6 +20,15 @@ public class TestNativeProfiles
     public void SelectsPlayerConfiguration(bool development, string setting, string expected)
     {
         Assert.AreEqual(expected, NativePlayerSettings.Configuration(development, setting));
+    }
+
+    [Test]
+    public void PlayerBuildDirectoriesStayShort()
+    {
+        string name = Builder.PlayerBuildDirectory("build-Standalone", "Release", "132487DA8110CDC23D56");
+        Assert.AreEqual("build-Standalone-Release-132487DA", name);
+        // The longest group, SDK and CPU combination, with the longest configuration.
+        Assert.LessOrEqual(Builder.PlayerBuildDirectory("build-VisionOS-xrsimulator-x86_64", "RelWithDebInfo", "132487DA8110CDC23D56").Length, 60);
     }
 
     [TestCase("Editor/Data", "Editor/Data/PlaybackEngines")]
@@ -42,7 +51,7 @@ public class TestNativeProfiles
     [TestCase(true)]
     public void ContainerRemovesPriorPlayerOutputsBeforeConfigure(bool clean)
     {
-        const string variant = "build-Standalone-StandaloneLinux64-Release-0123";
+        const string variant = "build-Standalone-Release-0123ABCD";
         string script = LinuxContainerBuild.CreateBuildScript("-S .", "--build .", variant, clean);
         string removal = clean ? "find . -mindepth 1 ! -path ./build.log -delete" : "rm -rf -- ./artifacts";
         StringAssert.Contains($"cd ./{variant} && {removal}", script);

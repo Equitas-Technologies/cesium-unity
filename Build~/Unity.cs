@@ -17,6 +17,26 @@ namespace Build
             this.ExecutablePath = executablePath;
         }
 
+        // The Editor's native plugin headers: Unity.app/Contents/Resources/PluginAPI
+        // on macOS, Editor/Data/PluginAPI on Windows and Linux.
+        public string? PluginApiPath
+        {
+            get
+            {
+                string? executableDirectory = Path.GetDirectoryName(Path.GetFullPath(this.ExecutablePath));
+                if (executableDirectory == null)
+                    return null;
+                foreach (string candidate in new[] {
+                    Path.Combine(executableDirectory, "..", "Resources", "PluginAPI"),
+                    Path.Combine(executableDirectory, "Data", "PluginAPI") })
+                {
+                    if (File.Exists(Path.Combine(candidate, "IUnityProfiler.h")))
+                        return Path.GetFullPath(candidate);
+                }
+                return null;
+            }
+        }
+
         public void Run(IEnumerable<string> args)
         {
             string log = Path.GetTempFileName();

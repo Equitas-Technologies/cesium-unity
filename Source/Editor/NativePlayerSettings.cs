@@ -19,7 +19,7 @@ namespace CesiumForUnity
             {
                 guiHandler = _ =>
                 {
-                    var selected = (Optimization)EditorGUILayout.EnumPopup("Player profile", instance._optimization);
+                    var selected = (Optimization)EditorGUILayout.EnumPopup(new GUIContent("Player profile", "Non-Development players build Release (Speed, Existing) or MinSizeRel (Size), without debug symbols or profiler markers. Development players build Debug (Existing, Debug) or RelWithDebInfo (Speed, Size)."), instance._optimization);
                     if (selected != instance._optimization)
                     {
                         instance._optimization = selected;
@@ -34,16 +34,23 @@ namespace CesiumForUnity
             if (String.IsNullOrEmpty(profile))
                 profile = instance._optimization.ToString();
 
-            // Retain existing defaults until player links are verified on all ABIs.
+            string configuration;
             switch (profile)
             {
-                case "Existing": return development ? "Debug" : "RelWithDebInfo";
-                case "Speed": return development ? "RelWithDebInfo" : "Release";
-                case "Size": return development ? "RelWithDebInfo" : "MinSizeRel";
-                case "Debug" when development: return "Debug";
+                case "Existing": configuration = "Debug"; break;
+                case "Speed":
+                case "Size": configuration = "RelWithDebInfo"; break;
+                case "Debug" when development: configuration = "Debug"; break;
                 default: throw new BuildFailedException(
                     "Set CESIUM_NATIVE_PROFILE to Speed, Size, Existing, or Debug (Development only).");
             }
+
+            // A non-Development player is always an optimized build without debug
+            // symbols or Unity Profiler markers: Release (-O3, or /O2 with MSVC),
+            // or MinSizeRel (-Os, or /O1) for the Size profile.
+            if (!development)
+                return profile == "Size" ? "MinSizeRel" : "Release";
+            return configuration;
         }
     }
 }
