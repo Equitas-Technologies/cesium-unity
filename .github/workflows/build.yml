@@ -1,10 +1,15 @@
 name: Cesium for Unity
 on: [push]
 env:
-  VCPKG_BINARY_SOURCES: 'clear;x-aws,s3://cesium-builds/vcpkg/cesium-native-cache/,readwrite'
+  # CesiumGS's S3 binary cache when its credentials exist. A fork without them
+  # gets vcpkg's default local cache; its "Cache vcpkg artifacts" steps still
+  # keep the installed packages between runs.
+  VCPKG_BINARY_SOURCES: ${{ secrets.AWS_INTERNAL_SERVICES_VCPKG_ACCESS_KEY != '' && 'clear;x-aws,s3://cesium-builds/vcpkg/cesium-native-cache/,readwrite' || 'clear;default,readwrite' }}
   AWS_ACCESS_KEY_ID: ${{ secrets.AWS_INTERNAL_SERVICES_VCPKG_ACCESS_KEY }}
   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_INTERNAL_SERVICES_VCPKG_SECRET_KEY }}
   AWS_REGION: us-east-1
+  # The ion assets that Tests/TestCesium3DTileset.cs loads.
+  ION_TEST_ASSETS: '1 69380 2887128'
 jobs:
   QuickChecks:
     name: "Quick Checks"
@@ -49,8 +54,33 @@ jobs:
         with:
           name: ReferenceDocumentation
           path: Documentation~/Reference
+  Licensing:
+    # Decides how the Unity jobs get a license: through CesiumGS's license
+    # server, or through a Unity Build Server whose services-config.json is in
+    # the UNITY_SERVICES_CONFIG secret, as in a fork. With neither, the Unity
+    # jobs are skipped.
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.choose.outputs.mode }}
+    steps:
+      - id: choose
+        env:
+          HAS_CESIUM_LICENSE_SERVER: ${{ secrets.UNITY_LICENSE_SERVER_SSH_KEY != '' }}
+          HAS_UNITY_BUILD_SERVER: ${{ secrets.UNITY_SERVICES_CONFIG != '' }}
+        run: |
+          if [ "$HAS_CESIUM_LICENSE_SERVER" = true ]; then
+            mode=cesiumgs
+          elif [ "$HAS_UNITY_BUILD_SERVER" = true ]; then
+            mode=build-server
+          else
+            mode=none
+            echo "::notice::No Unity license is configured, so the Unity jobs are skipped. Set the UNITY_SERVICES_CONFIG secret to the services-config.json of a Unity Build Server to run them."
+          fi
+          echo "Unity license: $mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
   Windows:
-    needs: [QuickChecks]
+    needs: [QuickChecks, Licensing]
+    if: needs.Licensing.outputs.mode != 'none'
     runs-on: windows-latest
     # Only allow a single Windows build at a time, for Unity licensing reasons
     concurrency: windows
@@ -89,6 +119,7 @@ jobs:
           unity install 2022.3.41f1 --changeset 0f988161febf --accept-eula
           unity install-modules -e 2022.3.41f1 -m universal-windows-platform --accept-eula
       - name: Create SSH tunnel to Unity License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         env:
           UNITY_LICENSE_SERVER_SSH_KEY: ${{ secrets.UNITY_LICENSE_SERVER_SSH_KEY }}
         run: |
@@ -103,16 +134,30 @@ jobs:
           start -FilePath ssh -ArgumentList "-o StrictHostKeyChecking=no -i ~/unity-client-ssh-key -L 127.0.0.1:12331:127.0.0.1:8080 unity-client@ec2-44-204-244-196.compute-1.amazonaws.com"
           sleep 5
       - name: Test Connection to Unity License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         run: |
           wget.exe http://127.0.0.1:12331/v1/admin/status
           cat status
           rm status
       - name: Configure Unity to Use the License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         run: |
           mkdir -p $ENV:PROGRAMDATA/Unity/config
           $filename="$ENV:PROGRAMDATA/Unity/config/services-config.json"
           $text='{"licensingServiceBaseUrl":"http://localhost:12331","enableEntitlementLicensing":true,"clientConnectTimeoutSec":120,"clientHandshakeTimeoutSec":60,"toolset":"UnityLicenseServer_16768262570522_9"}'
           [IO.File]::WriteAllLines($filename,$text)
+      - name: Configure Unity to Use the Unity Build Server
+        if: needs.Licensing.outputs.mode == 'build-server'
+        shell: bash
+        env:
+          UNITY_SERVICES_CONFIG: ${{ secrets.UNITY_SERVICES_CONFIG }}
+        run: bash .github/scripts/configure-unity-build-server.sh
+      - name: Choose the ion token for tests
+        shell: bash
+        env:
+          ION_TOKEN_SECRET: ${{ secrets.CESIUM_ION_TOKEN_FOR_TESTS }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/ion-token-for-tests.sh $ION_TEST_ASSETS
       - name: Update the version in Cesium.cpp
         run: |
           $VERSION = (Get-Content -path package.json | ConvertFrom-Json).version
@@ -167,8 +212,6 @@ jobs:
           name: Windows Package
           path: d:\cesium\CesiumForUnityBuildProject\*.tgz
       - name: Run Tests
-        env:
-          CESIUM_ION_TOKEN_FOR_TESTS: ${{ secrets.CESIUM_ION_TOKEN_FOR_TESTS }}
         run: |
           start -FilePath "C:\Program Files\Unity\Hub\Editor\2022.3.41f1\Editor\Unity.exe" -ArgumentList "-runTests -batchmode -projectPath d:\cesium\CesiumForUnityBuildProject -testResults d:\cesium\temp\TestResults.xml -testPlatform PlayMode -logFile d:\cesium\temp\test-log.txt" -Wait
           cat d:\cesium\temp\test-log.txt
@@ -180,9 +223,13 @@ jobs:
           path: d:/cesium/temp/TestResults.xml
           reporter: dotnet-nunit
   MacOS:
-    needs: [QuickChecks]
-    runs-on: macos-15
-    # Share one Unity license, keeping both Apple packages pending across pushes.
+    needs: [QuickChecks, Licensing]
+    if: needs.Licensing.outputs.mode != 'none'
+    # Forks build on Intel: GitHub's hosted Apple Silicon runners are so
+    # oversubscribed that jobs are dropped before a runner picks them up.
+    runs-on: ${{ github.repository_owner == 'CesiumGS' && 'macos-15' || 'macos-15-intel' }}
+    # Only one macOS build at a time, for Unity licensing reasons, keeping
+    # the latest push pending.
     concurrency:
       group: mac
       queue: max
@@ -191,7 +238,7 @@ jobs:
         run: |
           df -h
           ls /Applications
-          brew uninstall google-chrome
+          brew uninstall google-chrome || true
           sudo rm -rf /Users/runner/Library/Android
           sudo rm -rf /Applications/Xcode_14.3.1.app
           sudo rm -rf /Applications/Xcode_14.3.app
@@ -250,12 +297,14 @@ jobs:
         run: |
           unity install-modules -e 2022.3.41f1 -m ios --accept-eula
       - name: Configure Unity to Use the License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         run: |
           sudo mkdir -p "/Library/Application Support/Unity/config"
           sudo chmod g+w "/Library/Application Support/Unity"
           sudo chmod g+w "/Library/Application Support/Unity/config"
           sudo echo '{"licensingServiceBaseUrl": "http://localhost:12331","enableEntitlementLicensing": true,"clientConnectTimeoutSec": 60,"clientHandshakeTimeoutSec": 120,"toolset":"UnityLicenseServer_16768262570522_9"}' > "/Library/Application Support/Unity/config/services-config.json"
       - name: Create SSH tunnel to Unity License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         env:
           UNITY_LICENSE_SERVER_SSH_KEY: ${{ secrets.UNITY_LICENSE_SERVER_SSH_KEY }}
         run: |
@@ -271,10 +320,23 @@ jobs:
           ssh -fNT -o StrictHostKeyChecking=no -i ~/unity-client-ssh-key -L 127.0.0.1:12331:127.0.0.1:8080 unity-client@ec2-44-204-244-196.compute-1.amazonaws.com
           sleep 5
       - name: Test Connection to Unity License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         run: |
           wget http://127.0.0.1:12331/v1/admin/status
           cat status
           rm status
+      - name: Configure Unity to Use the Unity Build Server
+        if: needs.Licensing.outputs.mode == 'build-server'
+        shell: bash
+        env:
+          UNITY_SERVICES_CONFIG: ${{ secrets.UNITY_SERVICES_CONFIG }}
+        run: bash .github/scripts/configure-unity-build-server.sh
+      - name: Choose the ion token for tests
+        shell: bash
+        env:
+          ION_TOKEN_SECRET: ${{ secrets.CESIUM_ION_TOKEN_FOR_TESTS }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/ion-token-for-tests.sh $ION_TEST_ASSETS
       - name: Update the version in Cesium.cpp
         run: |
           export VERSION=$(jq -r ".version" package.json)
@@ -353,8 +415,6 @@ jobs:
           grep -q '<test-case .*TestNativeProfiles' "$project/EditMode.xml"
           grep -q '<test-case .*TestReinteropReload' "$project/EditMode.xml"
       - name: Run Tests
-        env:
-          CESIUM_ION_TOKEN_FOR_TESTS: ${{ secrets.CESIUM_ION_TOKEN_FOR_TESTS }}
         run: |
           /Applications/Unity/Hub/Editor/2022.3.41f1/Unity.app/Contents/MacOS/Unity -runTests -batchmode -projectPath ~/cesium/CesiumForUnityBuildProject -testResults ~/cesium/CesiumForUnityBuildProject/TestResults.xml -testPlatform PlayMode -logFile ~/cesium/CesiumForUnityBuildProject/test-log.txt
           cat ~/cesium/CesiumForUnityBuildProject/test-log.txt
@@ -367,7 +427,8 @@ jobs:
           path: /Users/runner/cesium/CesiumForUnityBuildProject/TestResults.xml
           reporter: dotnet-nunit
   Linux:
-    needs: [QuickChecks]
+    needs: [QuickChecks, Licensing]
+    if: needs.Licensing.outputs.mode != 'none'
     runs-on: ubuntu-24.04
     # Only allow a single Linux build at a time, for Unity licensing reasons
     concurrency: linux
@@ -408,10 +469,12 @@ jobs:
           # --child-modules avoids an interactive prompt asking to confirm installing the NDK submodule
           unity install-modules -e 2022.3.41f1 -m android android-sdk-ndk-tools android-open-jdk-11.0.14.1+1 --child-modules --accept-eula
       - name: Configure Unity to Use the License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         run: |
           sudo mkdir -p /usr/share/unity3d/config
           sudo bash -c 'echo "{\"licensingServiceBaseUrl\": \"http://localhost:12331\",\"enableEntitlementLicensing\": true,\"clientConnectTimeoutSec\": 60,\"clientHandshakeTimeoutSec\": 120,\"toolset\":\"UnityLicenseServer_16768262570522_9\"}" > /usr/share/unity3d/config/services-config.json'
       - name: Create SSH tunnel to Unity License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         env:
           UNITY_LICENSE_SERVER_SSH_KEY: ${{ secrets.UNITY_LICENSE_SERVER_SSH_KEY }}
         run: |
@@ -427,10 +490,23 @@ jobs:
           ssh -fNT -o StrictHostKeyChecking=no -i ~/unity-client-ssh-key -L 127.0.0.1:12331:127.0.0.1:8080 unity-client@ec2-44-204-244-196.compute-1.amazonaws.com
           sleep 5
       - name: Test Connection to Unity License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         run: |
           wget http://127.0.0.1:12331/v1/admin/status
           cat status
           rm status
+      - name: Configure Unity to Use the Unity Build Server
+        if: needs.Licensing.outputs.mode == 'build-server'
+        shell: bash
+        env:
+          UNITY_SERVICES_CONFIG: ${{ secrets.UNITY_SERVICES_CONFIG }}
+        run: bash .github/scripts/configure-unity-build-server.sh
+      - name: Choose the ion token for tests
+        shell: bash
+        env:
+          ION_TOKEN_SECRET: ${{ secrets.CESIUM_ION_TOKEN_FOR_TESTS }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/ion-token-for-tests.sh $ION_TEST_ASSETS
       - name: Update the version in Cesium.cpp
         run: |
           export VERSION=$(jq -r ".version" package.json)
@@ -475,8 +551,6 @@ jobs:
           name: Linux Package
           path: ~/cesium/CesiumForUnityBuildProject/*.tgz
       - name: Run Tests
-        env:
-          CESIUM_ION_TOKEN_FOR_TESTS: ${{ secrets.CESIUM_ION_TOKEN_FOR_TESTS }}
         run: |
           xvfb-run -a ~/Unity/Hub/Editor/2022.3.41f1/Editor/Unity -runTests -batchmode -projectPath ~/cesium/CesiumForUnityBuildProject -testResults ~/cesium/CesiumForUnityBuildProject/TestResults.xml -testPlatform PlayMode -logFile ~/cesium/CesiumForUnityBuildProject/test-log.txt
           cat ~/cesium/CesiumForUnityBuildProject/test-log.txt
@@ -488,7 +562,8 @@ jobs:
           path: /home/runner/cesium/CesiumForUnityBuildProject/TestResults.xml
           reporter: dotnet-nunit
   Emscripten:
-    needs: [QuickChecks]
+    needs: [QuickChecks, Licensing]
+    if: needs.Licensing.outputs.mode != 'none'
     runs-on: windows-latest
     # Only allow a single Emscripten build at a time, for Unity licensing reasons
     concurrency: emscripten
@@ -530,6 +605,7 @@ jobs:
           unity install 6000.0.62f1 --changeset f99f05b3e950 --accept-eula
           unity install-modules -e 6000.0.62f1 -m webgl --accept-eula
       - name: Create SSH tunnel to Unity License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         env:
           UNITY_LICENSE_SERVER_SSH_KEY: ${{ secrets.UNITY_LICENSE_SERVER_SSH_KEY }}
         run: |
@@ -544,16 +620,24 @@ jobs:
           start -FilePath ssh -ArgumentList "-o StrictHostKeyChecking=no -i ~/unity-client-ssh-key -L 127.0.0.1:12331:127.0.0.1:8080 unity-client@ec2-44-204-244-196.compute-1.amazonaws.com"
           sleep 5
       - name: Test Connection to Unity License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         run: |
           wget.exe http://127.0.0.1:12331/v1/admin/status
           cat status
           rm status
       - name: Configure Unity to Use the License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         run: |
           mkdir -p $ENV:PROGRAMDATA/Unity/config
           $filename="$ENV:PROGRAMDATA/Unity/config/services-config.json"
           $text='{"licensingServiceBaseUrl":"http://localhost:12331","enableEntitlementLicensing":true,"clientConnectTimeoutSec":120,"clientHandshakeTimeoutSec":60,"toolset":"UnityLicenseServer_16768335856821_1"}'
           [IO.File]::WriteAllLines($filename,$text)
+      - name: Configure Unity to Use the Unity Build Server
+        if: needs.Licensing.outputs.mode == 'build-server'
+        shell: bash
+        env:
+          UNITY_SERVICES_CONFIG: ${{ secrets.UNITY_SERVICES_CONFIG }}
+        run: bash .github/scripts/configure-unity-build-server.sh
       - name: Update the version in Cesium.cpp
         run: |
           $VERSION = (Get-Content -path package.json | ConvertFrom-Json).version
@@ -615,10 +699,12 @@ jobs:
           name: Emscripten Package
           path: d:\cesium\CesiumForUnityBuildProject\*.tgz
   VisionOS:
-    needs: [QuickChecks]
+    needs: [QuickChecks, Licensing]
+    if: needs.Licensing.outputs.mode != 'none'
     runs-on: xcode-27
+    # Its own group, so that visionOS doesn't wait behind the macOS build.
     concurrency:
-      group: mac
+      group: visionos
       queue: max
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -642,12 +728,14 @@ jobs:
           unity install 6000.6.11f1 --changeset 34837772f4f8 --accept-eula
           unity install-modules -e 6000.6.11f1 -m visionos --accept-eula
       - name: Configure Unity to Use the License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         run: |
           sudo mkdir -p "/Library/Application Support/Unity/config"
           sudo chmod g+w "/Library/Application Support/Unity"
           sudo chmod g+w "/Library/Application Support/Unity/config"
           sudo echo '{"licensingServiceBaseUrl": "http://localhost:12331","enableEntitlementLicensing": true,"clientConnectTimeoutSec": 60,"clientHandshakeTimeoutSec": 120,"toolset":"UnityLicenseServer_16768262570522_9"}' > "/Library/Application Support/Unity/config/services-config.json"
       - name: Create SSH tunnel to Unity License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         env:
           UNITY_LICENSE_SERVER_SSH_KEY: ${{ secrets.UNITY_LICENSE_SERVER_SSH_KEY }}
         run: |
@@ -663,10 +751,17 @@ jobs:
           ssh -fNT -o StrictHostKeyChecking=no -i ~/unity-client-ssh-key -L 127.0.0.1:12331:127.0.0.1:8080 unity-client@ec2-44-204-244-196.compute-1.amazonaws.com
           sleep 5
       - name: Test Connection to Unity License Server
+        if: needs.Licensing.outputs.mode == 'cesiumgs'
         run: |
           wget http://127.0.0.1:12331/v1/admin/status
           cat status
           rm status
+      - name: Configure Unity to Use the Unity Build Server
+        if: needs.Licensing.outputs.mode == 'build-server'
+        shell: bash
+        env:
+          UNITY_SERVICES_CONFIG: ${{ secrets.UNITY_SERVICES_CONFIG }}
+        run: bash .github/scripts/configure-unity-build-server.sh
       - name: Update the version in Cesium.cpp
         run: |
           export VERSION=$(jq -r ".version" package.json)
