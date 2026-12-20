@@ -320,13 +320,28 @@ namespace CesiumForUnity
             return texture;
         }
 
-        public static void BakeMeshFromId(ulong id)
+        public static void BakeMeshFromId(ulong id, MeshColliderCookingOptions cookingOptions)
         {
 #if UNITY_6000_4_OR_NEWER
-            Physics.BakeMesh(EntityId.FromULong(id), false);
+            Physics.BakeMesh(EntityId.FromULong(id), false, cookingOptions);
 #else
-            Physics.BakeMesh((int)id, false);
+            Physics.BakeMesh((int)id, false, cookingOptions);
 #endif
+        }
+
+        /// <summary>
+        /// Adds a collider for a mesh that <see cref="BakeMeshFromId"/> already
+        /// baked. Its cooking options must match the bake's, or Unity cooks the
+        /// mesh again on the main thread.
+        /// </summary>
+        public static void AddMeshCollider(
+            GameObject gameObject,
+            Mesh mesh,
+            MeshColliderCookingOptions cookingOptions)
+        {
+            MeshCollider collider = gameObject.AddComponent<MeshCollider>();
+            collider.cookingOptions = cookingOptions;
+            collider.sharedMesh = mesh;
         }
     }
 }

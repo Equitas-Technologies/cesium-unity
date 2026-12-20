@@ -293,6 +293,7 @@ namespace CesiumForUnity
             tileset.generateSmoothNormals = tileset.generateSmoothNormals;
             tileset.ignoreKhrMaterialsUnlit = tileset.ignoreKhrMaterialsUnlit;
             tileset.createPhysicsMeshes = tileset.createPhysicsMeshes;
+            MeshColliderCookingOptions cookingOptions = tileset.physicsMeshCookingOptions;
             tileset.suspendUpdate = tileset.suspendUpdate;
             tileset.previousSuspendUpdate = tileset.previousSuspendUpdate;
             tileset.showTilesInHierarchy = tileset.showTilesInHierarchy;
@@ -517,7 +518,8 @@ namespace CesiumForUnity
 
             Mesh.ApplyAndDisposeWritableMeshData(meshDataArray, meshes, MeshUpdateFlags.Default);
 
-            Helpers.BakeMeshFromId(Helpers.GetObjectId(mesh));
+            Helpers.BakeMeshFromId(Helpers.GetObjectId(mesh), cookingOptions);
+            Helpers.AddMeshCollider(go, mesh, cookingOptions);
 
             CesiumCreditComponent creditComponent = new CesiumCreditComponent("text", "link", -1);
             List<CesiumCreditComponent> creditComponents = new List<CesiumCreditComponent>();
