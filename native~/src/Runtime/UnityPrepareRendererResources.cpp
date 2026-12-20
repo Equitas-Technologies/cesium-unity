@@ -2161,6 +2161,7 @@ void* UnityPrepareRendererResources::prepareInMainThread(
        &pLoadThreadResult,
        &primitiveInfoIndex,
        &tilesetComponent,
+       &georeferenceComponent,
        pCoordinateSystem,
        createPhysicsMeshes,
        cookingOptions,
@@ -2238,10 +2239,9 @@ void* UnityPrepareRendererResources::prepareInMainThread(
         CesiumForUnity::CesiumGlobeAnchor anchor =
             primitiveGameObject
                 .AddComponent<CesiumForUnity::CesiumGlobeAnchor>();
-        anchor.detectTransformChanges(false);
-        anchor.adjustOrientationForGlobeWhenMoving(false);
-        anchor.localToGlobeFixedMatrix(
-            UnityTransforms::toUnityMathematics(modelToEcef));
+        anchor.InitializeForTile(
+            UnityTransforms::toUnityMathematics(modelToEcef),
+            georeferenceComponent);
 
         if (primitiveInfo.gsplatIndex != -1) {
           DotNet::Gsplat::GsplatRenderer renderer =

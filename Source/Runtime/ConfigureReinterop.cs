@@ -604,6 +604,7 @@ namespace CesiumForUnity
             georeference.ellipsoid = ellipsoid;
 
             globeAnchor = go.AddComponent<CesiumGlobeAnchor>();
+            globeAnchor.InitializeForTile(double4x4.identity, georeference);
             globeAnchor.detectTransformChanges = globeAnchor.detectTransformChanges;
             globeAnchor.adjustOrientationForGlobeWhenMoving = globeAnchor.adjustOrientationForGlobeWhenMoving;
             globeAnchor.longitudeLatitudeHeight = globeAnchor.longitudeLatitudeHeight;
