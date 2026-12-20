@@ -170,7 +170,7 @@ namespace CesiumForUnity
 
         public static void CompileForWindowsAndExit()
         {
-            CompileCesiumForUnityNative.ExitAfterCompile = true;
+            // Let the player build finish before exiting, as on macOS.
 
             string buildPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
             Directory.CreateDirectory(buildPath);
@@ -204,7 +204,9 @@ namespace CesiumForUnity
 
         public static void CompileForMacAndExit()
         {
-            CompileCesiumForUnityNative.ExitAfterCompile = true;
+            // Let the player build finish before exiting. Unity 6000.6 crashes
+            // when ExitAfterCompile exits from inside the build, after lipo has
+            // already merged the player libraries.
 
             string buildPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
             Directory.CreateDirectory(buildPath);
