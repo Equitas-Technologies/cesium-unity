@@ -64,7 +64,7 @@
 #include <DotNet/UnityEngine/Material.h>
 #include <DotNet/UnityEngine/Matrix4x4.h>
 #include <DotNet/UnityEngine/Mesh.h>
-#include <DotNet/UnityEngine/MeshCollider.h>
+#include <DotNet/UnityEngine/MeshColliderCookingOptions.h>
 #include <DotNet/UnityEngine/MeshData.h>
 #include <DotNet/UnityEngine/MeshDataArray.h>
 #include <DotNet/UnityEngine/MeshFilter.h>
@@ -1311,12 +1311,14 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
   }
   bool shouldCreatePhysicsMeshes = false;
   bool shouldShowTilesInHierarchy = false;
+  ::flags::flags<UnityEngine::MeshColliderCookingOptions> cookingOptions{};
 
   auto tilesetComponent =
       tileset.GetComponent<DotNet::CesiumForUnity::Cesium3DTileset>();
   if (tilesetComponent != nullptr) {
     shouldCreatePhysicsMeshes = tilesetComponent.createPhysicsMeshes();
     shouldShowTilesInHierarchy = tilesetComponent.showTilesInHierarchy();
+    cookingOptions = tilesetComponent.physicsMeshCookingOptions();
   }
 
   const UnityEngine::MeshDataArray& meshDataArray =
@@ -1424,6 +1426,7 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
       return asyncSystem.runInMainThread(
 #endif
           [asyncSystem,
+           cookingOptions,
            workerResult = std::move(workerResult),
            objectIds = std::move(objectIds),
            meshes = std::move(meshes)]() mutable {
@@ -1438,7 +1441,8 @@ CesiumAsync::Future<TileLoadResultAndRenderResources> createMeshes(
                   });
             });
             for (std::uint64_t objectID : objectIds) {
-              CesiumForUnity::Helpers::BakeMeshFromId(objectID);
+              CESIUM_TRACE("Cesium::Physics::Bake");
+              CesiumForUnity::Helpers::BakeMeshFromId(objectID, cookingOptions);
             }
 
             cleanup.release();
@@ -2090,6 +2094,10 @@ void* UnityPrepareRendererResources::prepareInMainThread(
   }
 
   const bool createPhysicsMeshes = tilesetComponent.createPhysicsMeshes();
+  // The same options the load thread baked with, so attaching the collider
+  // doesn't cook the mesh again. Changing them reloads the tileset.
+  const ::flags::flags<UnityEngine::MeshColliderCookingOptions> cookingOptions =
+      tilesetComponent.physicsMeshCookingOptions();
 
   std::vector<CesiumPrimitiveInfo> renderedMeshes;
   renderedMeshes.reserve(meshes.Length());
@@ -2153,8 +2161,10 @@ void* UnityPrepareRendererResources::prepareInMainThread(
        &pLoadThreadResult,
        &primitiveInfoIndex,
        &tilesetComponent,
+       &georeferenceComponent,
        pCoordinateSystem,
        createPhysicsMeshes,
+       cookingOptions,
        showTilesInHierarchy,
        &metadataComponent,
        &tile,
@@ -2229,10 +2239,9 @@ void* UnityPrepareRendererResources::prepareInMainThread(
         CesiumForUnity::CesiumGlobeAnchor anchor =
             primitiveGameObject
                 .AddComponent<CesiumForUnity::CesiumGlobeAnchor>();
-        anchor.detectTransformChanges(false);
-        anchor.adjustOrientationForGlobeWhenMoving(false);
-        anchor.localToGlobeFixedMatrix(
-            UnityTransforms::toUnityMathematics(modelToEcef));
+        anchor.InitializeForTile(
+            UnityTransforms::toUnityMathematics(modelToEcef),
+            georeferenceComponent);
 
         if (primitiveInfo.gsplatIndex != -1) {
           DotNet::Gsplat::GsplatRenderer renderer =
@@ -2314,10 +2323,13 @@ void* UnityPrepareRendererResources::prepareInMainThread(
           default:
             if (!isDegenerateTriangleMesh(unityMesh)) {
               // This should not trigger mesh baking for physics, because the
-              // meshes were already baked in the worker thread.
-              UnityEngine::MeshCollider meshCollider =
-                  primitiveGameObject.AddComponent<UnityEngine::MeshCollider>();
-              meshCollider.sharedMesh(unityMesh);
+              // meshes were already baked in the worker thread with the same
+              // cooking options.
+              CESIUM_TRACE("Cesium::Physics::Collider");
+              CesiumForUnity::Helpers::AddMeshCollider(
+                  primitiveGameObject,
+                  unityMesh,
+                  cookingOptions);
             }
             break;
           }

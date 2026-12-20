@@ -20,13 +20,37 @@ namespace CesiumForUnity
         internal static bool enabled = true;
         internal static int pendingReleases => _leases.Count;
 
-        public static IntPtr GetDeviceTexture(TextureFormat format)
-        {
-            if (!enabled || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal ||
-                !SystemInfo.supportsGraphicsFence || !SystemInfo.SupportsTextureFormat(format))
-                return IntPtr.Zero;
+        // True once a plugin built with CESIUM_SHARED_METAL_TEXTURES has asked
+        // for a texture, so tests can tell a plugin without the path apart.
+        internal static bool requested { get; private set; }
 
-            // Use Unity's actual Metal device, including on multi-GPU Macs.
+        // Whether Unity renders with Metal and has graphics fences. Neither
+        // changes while the app runs, so it is checked once.
+        private static bool? _platformSupported;
+        private static readonly Dictionary<TextureFormat, bool> _formatSupported = new Dictionary<TextureFormat, bool>();
+
+        // Called by the plugin for every texture, so the answers are cached.
+        public static bool CanShare(TextureFormat format)
+        {
+            requested = true;
+            if (!enabled)
+                return false;
+            _platformSupported ??= SystemInfo.graphicsDeviceType == GraphicsDeviceType.Metal &&
+                SystemInfo.supportsGraphicsFence;
+            if (!_platformSupported.Value)
+                return false;
+            if (!_formatSupported.TryGetValue(format, out bool supported))
+            {
+                supported = SystemInfo.SupportsTextureFormat(format);
+                _formatSupported[format] = supported;
+            }
+            return supported;
+        }
+
+        // A texture of Unity's, whose Metal device the plugin uses, including
+        // on multi-GPU Macs. The plugin asks once and keeps the device.
+        public static IntPtr GetDeviceTexture()
+        {
             return Texture2D.whiteTexture.GetNativeTexturePtr();
         }
 

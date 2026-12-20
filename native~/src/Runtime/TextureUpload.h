@@ -86,6 +86,8 @@ bool copyTexture(const Image& image, uint8_t* pixels, size_t capacity) {
 
   if (image.mipPositions.empty()) {
     std::memcpy(pixels, image.pixelData.data(), required);
+    pixels += required;
+    capacity -= required;
   } else {
     for (const auto& mip : image.mipPositions) {
       if (mip.byteSize > capacity)
@@ -98,6 +100,8 @@ bool copyTexture(const Image& image, uint8_t* pixels, size_t capacity) {
       capacity -= mip.byteSize;
     }
   }
+  // The destination may be uninitialized: clear any bytes past the image.
+  std::memset(pixels, 0, capacity);
   return true;
 }
 } // namespace CesiumForUnityNative

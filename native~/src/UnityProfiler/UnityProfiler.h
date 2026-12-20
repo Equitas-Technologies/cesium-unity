@@ -23,6 +23,13 @@ public:
   // image 256x256x4x1"). That suffix is dropped so that each call site is
   // one marker.
   explicit Marker(const char* name) noexcept;
+
+  // A marker named after a function, from its signature as the compiler
+  // gives it (__PRETTY_FUNCTION__ or MSVC's __FUNCTION__). The name keeps the
+  // qualified function name without the return type, parameters or the
+  // DotNet:: namespace, and is prefixed with "C# ".
+  struct FromSignature {};
+  Marker(FromSignature, const char* signature) noexcept;
   const UnityProfilerMarkerDesc* get() const noexcept;
 
   Marker(const Marker&) = delete;
@@ -44,6 +51,30 @@ public:
 
 private:
   const UnityProfilerMarkerDesc* _pDesc;
+};
+
+// A Unity Profiler counter in the Memory category, for values Unity can't
+// see itself, such as memory the plugin allocates directly from the graphics
+// API. Create one per value, as a static; it is never destroyed. The plugin
+// keeps the running total, so changes made before Unity hands over its
+// profiler still show up once it does. Readable with a ProfilerRecorder.
+class Counter {
+public:
+  enum class Unit { Bytes, Count };
+  Counter(const char* name, Unit unit) noexcept;
+  void add(long long delta) noexcept;
+
+  Counter(const Counter&) = delete;
+  Counter& operator=(const Counter&) = delete;
+
+private:
+  void* value() noexcept;
+
+  const char* _name;
+  Unit _unit;
+  // Accessed atomically (std::atomic_ref) in UnityProfiler.cpp.
+  long long _total;
+  void* _pValue;
 };
 
 // A trace name as a C string, from a string literal or a std::string (or

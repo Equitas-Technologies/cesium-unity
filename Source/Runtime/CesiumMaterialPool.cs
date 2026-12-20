@@ -75,7 +75,10 @@ namespace CesiumForUnity
                 }
             }
 
-            Material material = Object.Instantiate(template);
+            // Copying through the constructor costs less than Instantiate: an
+            // instantiated material defers part of the copy to its first read or
+            // write, and the two together take longer.
+            Material material = new Material(template);
             material.hideFlags = HideFlags.HideAndDontSave;
             _templates[material] = template;
             return material;

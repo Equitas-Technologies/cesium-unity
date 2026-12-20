@@ -100,8 +100,10 @@ namespace CesiumForUnity
 
             Texture2D texture2D = new Texture2D(256, 256, TextureFormat.RGBA32, false, false);
             texture2D = new Texture2D(256, 256, TextureFormat.RGBA32, 1, false);
+            texture2D = Helpers.CreateUninitializedTexture(256, 256, TextureFormat.RGBA32, 1, false);
             texture2D.LoadRawTextureData(IntPtr.Zero, 0);
-            CesiumMetalTexture.GetDeviceTexture(TextureFormat.RGBA32);
+            CesiumMetalTexture.CanShare(TextureFormat.RGBA32);
+            CesiumMetalTexture.GetDeviceTexture();
             CesiumMetalTexture.Wrap(1, 1, TextureFormat.RGBA32, false, true, IntPtr.Zero, null);
             NativeArray<byte> textureBytes = texture2D.GetRawTextureData<byte>();
 
@@ -291,6 +293,7 @@ namespace CesiumForUnity
             tileset.generateSmoothNormals = tileset.generateSmoothNormals;
             tileset.ignoreKhrMaterialsUnlit = tileset.ignoreKhrMaterialsUnlit;
             tileset.createPhysicsMeshes = tileset.createPhysicsMeshes;
+            MeshColliderCookingOptions cookingOptions = tileset.physicsMeshCookingOptions;
             tileset.suspendUpdate = tileset.suspendUpdate;
             tileset.previousSuspendUpdate = tileset.previousSuspendUpdate;
             tileset.showTilesInHierarchy = tileset.showTilesInHierarchy;
@@ -515,7 +518,8 @@ namespace CesiumForUnity
 
             Mesh.ApplyAndDisposeWritableMeshData(meshDataArray, meshes, MeshUpdateFlags.Default);
 
-            Helpers.BakeMeshFromId(Helpers.GetObjectId(mesh));
+            Helpers.BakeMeshFromId(Helpers.GetObjectId(mesh), cookingOptions);
+            Helpers.AddMeshCollider(go, mesh, cookingOptions);
 
             CesiumCreditComponent creditComponent = new CesiumCreditComponent("text", "link", -1);
             List<CesiumCreditComponent> creditComponents = new List<CesiumCreditComponent>();
@@ -600,6 +604,7 @@ namespace CesiumForUnity
             georeference.ellipsoid = ellipsoid;
 
             globeAnchor = go.AddComponent<CesiumGlobeAnchor>();
+            globeAnchor.InitializeForTile(double4x4.identity, georeference);
             globeAnchor.detectTransformChanges = globeAnchor.detectTransformChanges;
             globeAnchor.adjustOrientationForGlobeWhenMoving = globeAnchor.adjustOrientationForGlobeWhenMoving;
             globeAnchor.longitudeLatitudeHeight = globeAnchor.longitudeLatitudeHeight;

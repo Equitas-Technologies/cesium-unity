@@ -617,6 +617,42 @@ namespace CesiumForUnity
                 this.UpdateEcefFromTransform();
         }
 
+        /// <summary>
+        /// Sets up a new anchor for a tile primitive: it neither detects Transform changes nor
+        /// adjusts its orientation, and it is placed from the given globe-fixed matrix.
+        /// </summary>
+        /// <remarks>
+        /// This gives the same result as setting <see cref="detectTransformChanges"/>,
+        /// <see cref="adjustOrientationForGlobeWhenMoving"/> and <see cref="localToGlobeFixedMatrix"/>,
+        /// but in one call from C++ and without native round trips. On a new anchor the
+        /// <see cref="localToGlobeFixedMatrix"/> setter first computes a matrix from the Transform
+        /// only to replace it, which was half the setter's cost.
+        /// </remarks>
+        /// <param name="localToGlobeFixedMatrix">The primitive's model-to-ECEF matrix.</param>
+        /// <param name="georeference">
+        /// The georeference the primitive is nested in, or null if there is none.
+        /// </param>
+        internal void InitializeForTile(double4x4 localToGlobeFixedMatrix, CesiumGeoreference georeference)
+        {
+            this._adjustOrientationForGlobeWhenMoving = false;
+            this._detectTransformChanges = false;
+            this.StartOrStopDetectingTransformChanges();
+            this._localToGlobeFixedMatrix = localToGlobeFixedMatrix;
+            this._localToGlobeFixedMatrixIsValid = true;
+
+            if (this._georeference != georeference)
+            {
+                if (this._georeference != null)
+                    this._georeference.RemoveGlobeAnchor(this);
+                this._georeference = georeference;
+                if (georeference != null && this.isActiveAndEnabled)
+                    georeference.AddGlobeAnchor(this);
+            }
+
+            if (georeference != null)
+                this.UpdateTransformFromEcef(georeference);
+        }
+
         private void UpdateEcef(double4x4 newModelToEcef)
         {
             this.UpdateGeoreferenceIfNecessary();

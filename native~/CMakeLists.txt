@@ -250,6 +250,13 @@ elseif (CMAKE_SYSTEM_NAME MATCHES "^(iOS|visionOS)$")
   target_sources(CesiumForUnityNative PRIVATE src/UnityProfiler/RegisterUnityPluginStub.cpp)
 endif()
 
+# Opt in to a Profiler marker for every call the generated Reinterop code makes
+# into C#. Only the plugin's own sources change, so cesium-native isn't rebuilt.
+option(CESIUM_UNITY_TRACE_INTEROP "Add a Unity Profiler marker to every call into C# (needs CESIUM_UNITY_PROFILER)" OFF)
+if (CESIUM_UNITY_TRACE_INTEROP AND TARGET CesiumUnityProfiler)
+  target_compile_definitions(CesiumForUnityNative PRIVATE CESIUM_UNITY_TRACE_INTEROP=1)
+endif()
+
 target_sources(
   CesiumForUnityNative
     PRIVATE

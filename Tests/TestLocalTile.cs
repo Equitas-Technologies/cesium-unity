@@ -217,6 +217,64 @@ public class TestLocalTile
         CesiumMaterialPool.Clear();
     }
 
+    // Tile colliders are cooked with the tileset's options, and the default
+    // matches Unity's own default for a new MeshCollider.
+    [UnityTest]
+    public IEnumerator TileCollidersUseTheTilesetCookingOptions()
+    {
+        bool previous = Helpers.batchPrimitives;
+        string path = Directory.CreateDirectory(Path.Combine(Application.temporaryCachePath,
+            Guid.NewGuid().ToString())).FullName;
+        var root = new GameObject("Cooking options test");
+        try
+        {
+            var probe = new GameObject("Default collider").AddComponent<MeshCollider>();
+            var defaults = probe.cookingOptions;
+            UnityEngine.Object.Destroy(probe.gameObject);
+
+            Helpers.batchPrimitives = false;
+            WriteTile(path, string.Join(",", Enumerable.Repeat(Triangle, 2)));
+            root.AddComponent<CesiumGeoreference>().SetOriginLongitudeLatitudeHeight(0, 0, 0);
+            var camera = new GameObject().AddComponent<Camera>();
+            camera.transform.SetParent(root.transform, false);
+            camera.transform.localPosition = new Vector3(0, 0, -5);
+            var child = new GameObject();
+            child.SetActive(false);
+            child.transform.SetParent(root.transform, false);
+            child.AddComponent<CesiumCameraManager>().additionalCameras.Add(camera);
+            var tileset = child.AddComponent<Cesium3DTileset>();
+            Assert.AreEqual(defaults, tileset.physicsMeshCookingOptions);
+
+            tileset.tilesetSource = CesiumDataSource.FromUrl;
+            tileset.url = new Uri(Path.Combine(path, "tileset.json")).AbsoluteUri;
+            tileset.createPhysicsMeshes = true;
+            tileset.physicsMeshCookingOptions = MeshColliderCookingOptions.UseFastMidphase;
+            GameObject tile = null;
+            tileset.OnTileGameObjectCreated += go => tile = go;
+            child.SetActive(true);
+            double end = Time.realtimeSinceStartupAsDouble + 15;
+            while (!tile && Time.realtimeSinceStartupAsDouble < end)
+                yield return null;
+            Assert.IsNotNull(tile);
+
+            MeshCollider[] colliders = tile.GetComponentsInChildren<MeshCollider>(true);
+            Assert.AreEqual(2, colliders.Length);
+            foreach (MeshCollider collider in colliders)
+            {
+                Assert.AreEqual(MeshColliderCookingOptions.UseFastMidphase, collider.cookingOptions);
+                Assert.IsNotNull(collider.sharedMesh);
+                Assert.AreSame(collider.GetComponent<MeshFilter>().sharedMesh, collider.sharedMesh);
+            }
+        }
+        finally
+        {
+            Helpers.batchPrimitives = previous;
+            UnityEngine.Object.Destroy(root);
+            Directory.Delete(path, true);
+        }
+        yield return null;
+    }
+
     private static IEnumerator Load(bool batch, int count, string fixture = null)
     {
         bool previous = Helpers.batchPrimitives;
@@ -306,6 +364,8 @@ public class TestLocalTile
                 Assert.AreEqual(fixture == null ? 11 : 9, uploaded.mipmapCount);
                 if (fixture != null)
                     Assert.AreEqual(TextureFormat.ASTC_4x4, ((Texture2D)uploaded).format);
+                if (CesiumMetalTexture.enabled && !CesiumMetalTexture.requested)
+                    Assert.Ignore("The native plugin was built without CESIUM_SHARED_METAL_TEXTURES");
                 Assert.AreEqual(CesiumMetalTexture.enabled ? 1 : 0, CesiumMetalTexture.pendingReleases);
                 // Submit a draw, then evict without waiting for GPU completion.
                 var target = RenderTexture.GetTemporary(64, 64);

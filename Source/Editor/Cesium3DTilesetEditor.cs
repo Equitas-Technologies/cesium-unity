@@ -45,6 +45,7 @@ namespace CesiumForUnity
         private SerializedProperty _logSelectionStats;
 
         private SerializedProperty _createPhysicsMeshes;
+        private SerializedProperty _physicsMeshCookingOptions;
 
         private void OnEnable()
         {
@@ -97,6 +98,8 @@ namespace CesiumForUnity
 
             this._createPhysicsMeshes =
                 this.serializedObject.FindProperty("_createPhysicsMeshes");
+            this._physicsMeshCookingOptions =
+                this.serializedObject.FindProperty("_physicsMeshCookingOptions");
         }
 
         public override void OnInspectorGUI()
@@ -553,6 +556,20 @@ namespace CesiumForUnity
                 "\n\n" +
                 "Physics meshes cannot be generated for primitives containing points.");
             EditorGUILayout.PropertyField(this._createPhysicsMeshes, createPhysicsMeshesContent);
+
+            using (new EditorGUI.DisabledScope(!this._createPhysicsMeshes.boolValue))
+            {
+                GUIContent cookingOptionsContent = new GUIContent(
+                    "Physics Mesh Cooking Options",
+                    "The options Unity uses to cook this tileset's physics meshes. " +
+                    "The default is Unity's default for a new Mesh Collider." +
+                    "\n\n" +
+                    "Mesh cleaning is about half of the cooking time. Leave out Enable Mesh " +
+                    "Cleaning and Weld Colocated Vertices to cook faster when the tiles have " +
+                    "no degenerate triangles. Raycasts then return the same hits, but objects " +
+                    "resting on the tiles can collide with duplicate triangles and unwelded seams.");
+                EditorGUILayout.PropertyField(this._physicsMeshCookingOptions, cookingOptionsContent);
+            }
         }
     }
 }

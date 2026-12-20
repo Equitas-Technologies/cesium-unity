@@ -731,6 +731,41 @@ namespace CesiumForUnity
             }
         }
 
+        [SerializeField]
+        private MeshColliderCookingOptions _physicsMeshCookingOptions =
+            MeshColliderCookingOptions.CookForFasterSimulation |
+            MeshColliderCookingOptions.EnableMeshCleaning |
+            MeshColliderCookingOptions.WeldColocatedVertices |
+            MeshColliderCookingOptions.UseFastMidphase;
+
+        /// <summary>
+        /// The options Unity uses to cook this tileset's physics meshes.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The default is Unity's default for a new <see cref="MeshCollider"/>.
+        /// Cooking runs on tile loading threads, and mesh cleaning is about half
+        /// of its cost. Leave out
+        /// <see cref="MeshColliderCookingOptions.EnableMeshCleaning"/> and
+        /// <see cref="MeshColliderCookingOptions.WeldColocatedVertices"/> to cook
+        /// faster when the tiles have no degenerate triangles. Raycasts then return
+        /// the same hits, but objects resting on the tiles can collide with
+        /// duplicate triangles and unwelded seams.
+        /// </para>
+        /// <para>
+        /// Changing this property reloads the tileset.
+        /// </para>
+        /// </remarks>
+        public MeshColliderCookingOptions physicsMeshCookingOptions
+        {
+            get => this._physicsMeshCookingOptions;
+            set
+            {
+                this._physicsMeshCookingOptions = value;
+                this.RecreateTileset();
+            }
+        }
+
         #endregion
 
         #region Public Methods

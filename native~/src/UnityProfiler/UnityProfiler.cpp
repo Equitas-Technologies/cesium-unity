@@ -9,8 +9,10 @@
 // clang-format on
 
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <new>
+#include <string>
 #include <string_view>
 
 namespace CesiumForUnityNative::UnityProfiler {
@@ -37,6 +39,18 @@ void unload() noexcept { g_pProfiler.store(nullptr); }
 
 } // namespace
 
+namespace {
+// Copies a name into storage that lives until the process exits.
+const char* keepName(std::string_view view) noexcept {
+  char* copy = new (std::nothrow) char[view.size() + 1];
+  if (copy) {
+    std::memcpy(copy, view.data(), view.size());
+    copy[view.size()] = '\0';
+  }
+  return copy;
+}
+} // namespace
+
 Marker::Marker(const char* name) noexcept : _name(nullptr), _pDesc(nullptr) {
   std::string_view view(name ? name : "");
   // Drop a trailing size such as " 256x256x4x1".
@@ -47,12 +61,59 @@ Marker::Marker(const char* name) noexcept : _name(nullptr), _pDesc(nullptr) {
     view = view.substr(0, space);
   }
   // Never freed: markers live until the process exits.
-  char* copy = new (std::nothrow) char[view.size() + 1];
-  if (copy) {
-    std::memcpy(copy, view.data(), view.size());
-    copy[view.size()] = '\0';
+  _name = keepName(view);
+}
+
+Marker::Marker(FromSignature, const char* signature) noexcept
+    : _name(nullptr), _pDesc(nullptr) {
+  std::string_view view(signature ? signature : "");
+  // The parameter list starts at the first '(' outside template arguments.
+  size_t open = std::string_view::npos;
+  int depth = 0;
+  for (size_t i = 0; i < view.size(); ++i) {
+    const char c = view[i];
+    if (c == '<')
+      ++depth;
+    else if (c == '>' && depth > 0)
+      --depth;
+    else if (c == '(' && depth == 0 && i > 0 && view[i - 1] != ' ') {
+      open = i;
+      break;
+    }
   }
-  _name = copy;
+  if (open != std::string_view::npos)
+    view = view.substr(0, open);
+  // The name starts after the last space outside template arguments, which
+  // ends the return type, if there is one.
+  depth = 0;
+  for (size_t i = view.size(); i > 0; --i) {
+    const char c = view[i - 1];
+    if (c == '>')
+      ++depth;
+    else if (c == '<' && depth > 0)
+      --depth;
+    else if (c == ' ' && depth == 0) {
+      view = view.substr(i);
+      break;
+    }
+  }
+  // A pointer or reference return type leaves its '*' or '&' on the name.
+  while (!view.empty() && (view.front() == '*' || view.front() == '&'))
+    view.remove_prefix(1);
+
+  std::string name = "C# ";
+  constexpr std::string_view dotNet = "DotNet::";
+  for (size_t i = 0; i < view.size();) {
+    if (view.compare(i, dotNet.size(), dotNet) == 0) {
+      i += dotNet.size();
+      if (name.size() >= 2 && name[name.size() - 1] == ':' &&
+          name[name.size() - 2] == ':')
+        name.resize(name.size() - 2);
+      continue;
+    }
+    name += view[i++];
+  }
+  _name = keepName(name);
 }
 
 const UnityProfilerMarkerDesc* Marker::get() const noexcept {
@@ -96,6 +157,44 @@ Scope::~Scope() noexcept {
   IUnityProfilerV2* pProfiler = g_pProfiler.load(std::memory_order_acquire);
   if (pProfiler)
     pProfiler->EndSample(_pDesc);
+}
+
+Counter::Counter(const char* name, Unit unit) noexcept
+    : _name(name), _unit(unit), _total(0), _pValue(nullptr) {}
+
+void* Counter::value() noexcept {
+  std::atomic_ref<void*> value(_pValue);
+  void* pValue = value.load(std::memory_order_acquire);
+  if (pValue)
+    return pValue;
+  IUnityProfilerV2* pProfiler = g_pProfiler.load(std::memory_order_acquire);
+  if (!pProfiler)
+    return nullptr;
+  // Two threads may both create the counter the first time; Unity returns the
+  // same value for the same name, and either result is kept.
+  pValue = pProfiler->CreateCounterValue(
+      kUnityProfilerCategoryMemory,
+      _name,
+      kUnityProfilerMarkerFlagCounter,
+      kUnityProfilerMarkerDataTypeInt64,
+      _unit == Unit::Bytes ? kUnityProfilerMarkerDataUnitBytes
+                           : kUnityProfilerMarkerDataUnitCount,
+      sizeof(std::int64_t),
+      kUnityProfilerCounterFlushOnEndOfFrame | kUnityProfilerCounterFlagAtomic,
+      nullptr,
+      nullptr,
+      nullptr);
+  if (pValue)
+    value.store(pValue, std::memory_order_release);
+  return pValue;
+}
+
+void Counter::add(long long delta) noexcept {
+  const long long total =
+      std::atomic_ref<long long>(_total).fetch_add(delta) + delta;
+  if (void* pValue = value())
+    std::atomic_ref<std::int64_t>(*static_cast<std::int64_t*>(pValue))
+        .store(total, std::memory_order_relaxed);
 }
 
 bool isAvailable() noexcept { return g_pProfiler.load() != nullptr; }
