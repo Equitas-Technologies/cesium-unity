@@ -9,6 +9,7 @@ using BatchId = System.Int32;
 #endif
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 
 namespace CesiumForUnity
 {
@@ -291,6 +292,32 @@ namespace CesiumForUnity
 #else
             return (ulong)o.GetInstanceID();
 #endif
+        }
+
+        /// <summary>
+        /// Creates a texture for the caller to fill through
+        /// <see cref="Texture2D.GetRawTextureData{T}"/> before calling
+        /// <see cref="Texture2D.Apply(bool, bool)"/>. Unity neither zero-fills
+        /// its pixels nor uploads the blank texture to the GPU, which the
+        /// ordinary constructor does, so creating it costs far less.
+        /// </summary>
+        public static Texture2D CreateUninitializedTexture(
+            int width,
+            int height,
+            TextureFormat format,
+            int mipCount,
+            bool linear)
+        {
+            // The createUninitialized overload of the TextureFormat constructor
+            // skips the same work but takes longer.
+            Texture2D texture = new Texture2D(
+                width,
+                height,
+                GraphicsFormatUtility.GetGraphicsFormat(format, !linear),
+                mipCount,
+                TextureCreationFlags.DontInitializePixels | TextureCreationFlags.DontUploadUponCreate);
+            texture.hideFlags = HideFlags.HideAndDontSave;
+            return texture;
         }
 
         public static void BakeMeshFromId(ulong id)

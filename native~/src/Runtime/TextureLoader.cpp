@@ -11,6 +11,7 @@
 #include <CesiumGltf/Sampler.h>
 #include <CesiumUtility/Tracing.h>
 
+#include <DotNet/CesiumForUnity/Helpers.h>
 #include <DotNet/Unity/Collections/LowLevel/Unsafe/NativeArrayUnsafeUtility.h>
 #include <DotNet/Unity/Collections/NativeArray1.h>
 #include <DotNet/UnityEngine/FilterMode.h>
@@ -116,13 +117,14 @@ TextureLoader::loadTexture(const CesiumImage::ImageAsset& image, bool sRGB) {
   UnityEngine::Texture2D result(nullptr);
   {
     CESIUM_TRACE("Cesium::Texture::Unity::Create");
-    result = UnityEngine::Texture2D(
+    // Every pixel is copied in below, so skip Unity's zero-fill and its
+    // upload of the blank texture.
+    result = CesiumForUnity::Helpers::CreateUninitializedTexture(
         image.width,
         image.height,
         textureFormat,
         mipCount,
         !sRGB);
-    result.hideFlags(UnityEngine::HideFlags::HideAndDontSave);
   }
 
   {
