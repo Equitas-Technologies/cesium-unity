@@ -100,31 +100,50 @@ TextureLoader::loadTexture(const CesiumImage::ImageAsset& image, bool sRGB) {
   }
 
 #ifdef CESIUM_SHARED_METAL_TEXTURES
-  auto shared = trySharedMetalTexture(image, textureFormat, sRGB);
-  if (shared != nullptr) {
+  {
+    CESIUM_TRACE("Cesium::Texture::Metal");
+    auto shared = trySharedMetalTexture(image, textureFormat, sRGB);
+    if (shared != nullptr) {
 #ifdef CESIUM_PROFILE_UPLOADS
-    profile.label = "texture-metal";
+      profile.label = "texture-metal";
 #endif
-    return shared;
+      return shared;
+    }
   }
 #endif
 
-  UnityEngine::Texture2D
-      result(image.width, image.height, textureFormat, mipCount, !sRGB);
-  result.hideFlags(UnityEngine::HideFlags::HideAndDontSave);
-
-  Unity::Collections::NativeArray1<std::uint8_t> textureData =
-      result.GetRawTextureData<std::uint8_t>();
-  std::uint8_t* pixels = static_cast<std::uint8_t*>(
-      Unity::Collections::LowLevel::Unsafe::NativeArrayUnsafeUtility::
-          GetUnsafeBufferPointerWithoutChecks(textureData));
-
-  if (textureData.Length() <= 0 ||
-      !copyTexture(image, pixels, size_t(textureData.Length()))) {
-    UnityLifetime::Destroy(result);
-    return UnityEngine::Texture(nullptr);
+  CESIUM_TRACE("Cesium::Texture::Unity");
+  UnityEngine::Texture2D result(nullptr);
+  {
+    CESIUM_TRACE("Cesium::Texture::Unity::Create");
+    result = UnityEngine::Texture2D(
+        image.width,
+        image.height,
+        textureFormat,
+        mipCount,
+        !sRGB);
+    result.hideFlags(UnityEngine::HideFlags::HideAndDontSave);
   }
-  result.Apply(false, true);
+
+  {
+    CESIUM_TRACE("Cesium::Texture::Unity::Copy");
+    Unity::Collections::NativeArray1<std::uint8_t> textureData =
+        result.GetRawTextureData<std::uint8_t>();
+    std::uint8_t* pixels = static_cast<std::uint8_t*>(
+        Unity::Collections::LowLevel::Unsafe::NativeArrayUnsafeUtility::
+            GetUnsafeBufferPointerWithoutChecks(textureData));
+
+    if (textureData.Length() <= 0 ||
+        !copyTexture(image, pixels, size_t(textureData.Length()))) {
+      UnityLifetime::Destroy(result);
+      return UnityEngine::Texture(nullptr);
+    }
+  }
+
+  {
+    CESIUM_TRACE("Cesium::Texture::Unity::Apply");
+    result.Apply(false, true);
+  }
 
   return result;
 }

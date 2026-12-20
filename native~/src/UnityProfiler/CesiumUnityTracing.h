@@ -14,6 +14,9 @@
 
 #include "UnityProfiler.h"
 
+// Code that publishes its own Profiler counters checks this.
+#define CESIUM_UNITY_PROFILER_COUNTERS 1
+
 #define CESIUM_UNITY_TRACE_NAME_AUX1(A, B) A##B
 #define CESIUM_UNITY_TRACE_NAME_AUX2(A, B) CESIUM_UNITY_TRACE_NAME_AUX1(A, B)
 

@@ -9,6 +9,7 @@
 // clang-format on
 
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <new>
 #include <string_view>
@@ -96,6 +97,44 @@ Scope::~Scope() noexcept {
   IUnityProfilerV2* pProfiler = g_pProfiler.load(std::memory_order_acquire);
   if (pProfiler)
     pProfiler->EndSample(_pDesc);
+}
+
+Counter::Counter(const char* name, Unit unit) noexcept
+    : _name(name), _unit(unit), _total(0), _pValue(nullptr) {}
+
+void* Counter::value() noexcept {
+  std::atomic_ref<void*> value(_pValue);
+  void* pValue = value.load(std::memory_order_acquire);
+  if (pValue)
+    return pValue;
+  IUnityProfilerV2* pProfiler = g_pProfiler.load(std::memory_order_acquire);
+  if (!pProfiler)
+    return nullptr;
+  // Two threads may both create the counter the first time; Unity returns the
+  // same value for the same name, and either result is kept.
+  pValue = pProfiler->CreateCounterValue(
+      kUnityProfilerCategoryMemory,
+      _name,
+      kUnityProfilerMarkerFlagCounter,
+      kUnityProfilerMarkerDataTypeInt64,
+      _unit == Unit::Bytes ? kUnityProfilerMarkerDataUnitBytes
+                           : kUnityProfilerMarkerDataUnitCount,
+      sizeof(std::int64_t),
+      kUnityProfilerCounterFlushOnEndOfFrame | kUnityProfilerCounterFlagAtomic,
+      nullptr,
+      nullptr,
+      nullptr);
+  if (pValue)
+    value.store(pValue, std::memory_order_release);
+  return pValue;
+}
+
+void Counter::add(long long delta) noexcept {
+  const long long total =
+      std::atomic_ref<long long>(_total).fetch_add(delta) + delta;
+  if (void* pValue = value())
+    std::atomic_ref<std::int64_t>(*static_cast<std::int64_t*>(pValue))
+        .store(total, std::memory_order_relaxed);
 }
 
 bool isAvailable() noexcept { return g_pProfiler.load() != nullptr; }

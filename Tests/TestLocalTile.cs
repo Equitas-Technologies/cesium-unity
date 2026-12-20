@@ -306,6 +306,8 @@ public class TestLocalTile
                 Assert.AreEqual(fixture == null ? 11 : 9, uploaded.mipmapCount);
                 if (fixture != null)
                     Assert.AreEqual(TextureFormat.ASTC_4x4, ((Texture2D)uploaded).format);
+                if (CesiumMetalTexture.enabled && !CesiumMetalTexture.requested)
+                    Assert.Ignore("The native plugin was built without CESIUM_SHARED_METAL_TEXTURES");
                 Assert.AreEqual(CesiumMetalTexture.enabled ? 1 : 0, CesiumMetalTexture.pendingReleases);
                 // Submit a draw, then evict without waiting for GPU completion.
                 var target = RenderTexture.GetTemporary(64, 64);
