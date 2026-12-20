@@ -236,7 +236,7 @@ namespace Reinterop
                     Content:
                         $$"""
                         {{templatePrefix}}{{returnType.GetFullyQualifiedName()}} {{definition.Type.Name}}{{typeTemplateSpecialization}}::{{method.Name}}{{templateSpecialization}}({{string.Join(", ", parameterStrings)}}){{afterModifiers}} {
-                            void* reinteropException = nullptr;
+                            REINTEROP_TRACE(); void* reinteropException = nullptr;
                             {{interopName}}({{string.Join(", ", parameterPassStrings)}});
                             if (reinteropException != nullptr)
                                 throw {{context.ReinteropNamespace}}::ReinteropNativeException({{context.SystemNamespace}}::Exception({{context.ReinteropNamespace}}::ObjectHandle(reinteropException)));
@@ -280,7 +280,7 @@ namespace Reinterop
                     Content:
                         $$"""
                         {{templatePrefix}}{{returnType.GetFullyQualifiedName()}} {{definition.Type.Name}}{{typeTemplateSpecialization}}::{{method.Name}}{{templateSpecialization}}({{string.Join(", ", parameterStrings)}}){{afterModifiers}} {
-                            void* reinteropException = nullptr;
+                            REINTEROP_TRACE(); void* reinteropException = nullptr;
                             {{GenerationUtility.JoinAndIndent(invocation, "    ")}}
                             if (reinteropException != nullptr)
                                 throw {{context.ReinteropNamespace}}::ReinteropNativeException({{context.SystemNamespace}}::Exception({{context.ReinteropNamespace}}::ObjectHandle(reinteropException)));

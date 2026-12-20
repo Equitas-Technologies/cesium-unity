@@ -115,6 +115,14 @@ Unity Profiler markers (`CESIUM_UNITY_PROFILER=OFF`). The Editor and
 Development players include the markers, which show Cesium's work in the
 **Cesium** category of the Profiler.
 
+To see every call from the native plugin into C#, configure the Editor build
+with `-DCESIUM_UNITY_TRACE_INTEROP=ON`. Each call then gets its own marker,
+named after the C# member, such as `C# UnityEngine::Material::SetFloat`. A
+flight over a photorealistic city makes about 500 such calls per frame, which
+adds about 15 µs per frame while the Profiler records. The marker adds about
+30 ns to each call, so calls shorter than about 0.2 µs look slower than they
+are. The option is off by default.
+
 macOS player builds and the package builder target macOS 11.0 (Big Sur) for
 both slices, because Xcode 27 no longer builds for Catalina. Set
 `CESIUM_MACOS_DEPLOYMENT_TARGET` to a newer version before launching Unity or

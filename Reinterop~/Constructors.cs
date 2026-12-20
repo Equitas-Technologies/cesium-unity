@@ -104,7 +104,7 @@ namespace Reinterop
                         $$"""
                         {{definition.Type.Name}} {{definition.Type.Name}}{{templateSpecialization}}::Construct({{string.Join(", ", parameterStrings)}})
                         {
-                            void* reinteropException = nullptr;
+                            REINTEROP_TRACE(); void* reinteropException = nullptr;
                             {{definition.Type.Name}} result;
                             {{interopFunctionName}}({{string.Join(", ", parameterPassStrings)}});
                             if (reinteropException != nullptr)
@@ -137,7 +137,7 @@ namespace Reinterop
                         $$"""
                         {{definition.Type.Name}}{{templateSpecialization}}::{{definition.Type.Name}}({{string.Join(", ", parameterStrings)}})
                             : _handle([&]() mutable {
-                                void* reinteropException = nullptr;
+                                REINTEROP_TRACE(); void* reinteropException = nullptr;
                                 void* handle = {{interopFunctionName}}({{string.Join(", ", parameterPassStrings)}});
                                 if (reinteropException != nullptr)
                                     throw {{context.ReinteropNamespace}}::ReinteropNativeException({{context.SystemNamespace}}::Exception({{context.ReinteropNamespace}}::ObjectHandle(reinteropException)));

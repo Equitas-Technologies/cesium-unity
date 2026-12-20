@@ -37,6 +37,13 @@
             headerFile.Includes.Add("<atomic>");
             headerNamespace.Members.Add(
                 $$"""
+                // Every generated call into C# starts with REINTEROP_TRACE(). A
+                // build can define it, for example to time each call in a
+                // profiler; by default it does nothing.
+                #ifndef REINTEROP_TRACE
+                #define REINTEROP_TRACE()
+                #endif
+
                 class ObjectHandle {
                 public:
                   ObjectHandle() noexcept;

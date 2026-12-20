@@ -23,6 +23,13 @@ public:
   // image 256x256x4x1"). That suffix is dropped so that each call site is
   // one marker.
   explicit Marker(const char* name) noexcept;
+
+  // A marker named after a function, from its signature as the compiler
+  // gives it (__PRETTY_FUNCTION__ or MSVC's __FUNCTION__). The name keeps the
+  // qualified function name without the return type, parameters or the
+  // DotNet:: namespace, and is prefixed with "C# ".
+  struct FromSignature {};
+  Marker(FromSignature, const char* signature) noexcept;
   const UnityProfilerMarkerDesc* get() const noexcept;
 
   Marker(const Marker&) = delete;

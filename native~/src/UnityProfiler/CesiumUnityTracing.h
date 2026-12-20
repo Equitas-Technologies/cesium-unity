@@ -28,6 +28,23 @@
   CESIUM_UNITY_TRACE_NAME_AUX2(cesiumTraceScope, __LINE__)(                    \
       CESIUM_UNITY_TRACE_NAME_AUX2(cesiumTraceMarker, __LINE__))
 
+// With CESIUM_UNITY_TRACE_INTEROP, every call that Reinterop's generated code
+// makes into C# is a marker too, named "C# Namespace::Type::Member".
+#ifdef CESIUM_UNITY_TRACE_INTEROP
+#if defined(_MSC_VER) && !defined(__clang__)
+#define CESIUM_UNITY_FUNCTION_SIGNATURE __FUNCTION__
+#else
+#define CESIUM_UNITY_FUNCTION_SIGNATURE __PRETTY_FUNCTION__
+#endif
+#define REINTEROP_TRACE()                                                      \
+  static const ::CesiumForUnityNative::UnityProfiler::Marker                   \
+      cesiumInteropMarker(                                                     \
+          ::CesiumForUnityNative::UnityProfiler::Marker::FromSignature{},      \
+          CESIUM_UNITY_FUNCTION_SIGNATURE);                                    \
+  const ::CesiumForUnityNative::UnityProfiler::Scope cesiumInteropScope(       \
+      cesiumInteropMarker)
+#endif
+
 #define CESIUM_TRACE_INIT(filename)
 #define CESIUM_TRACE_SHUTDOWN()
 #define CESIUM_TRACE_BEGIN(name)

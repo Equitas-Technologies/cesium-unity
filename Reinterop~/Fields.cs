@@ -151,7 +151,7 @@ namespace Reinterop
             string owner = definition.Type.Name + Interop.GetTemplateSpecialization(definition.Type);
             string[] invocation = new[]
             {
-                $"void* reinteropException = nullptr;",
+                $"REINTEROP_TRACE(); void* reinteropException = nullptr;",
                 $"auto result = Field_get_{field.Name}({string.Join(", ", interopGetParametersCall)});",
                 $"if (reinteropException != nullptr) {{",
                 $"  throw {context.ReinteropNamespace}::ReinteropNativeException({context.SystemNamespace}::Exception({context.ReinteropNamespace}::ObjectHandle(reinteropException)));",
@@ -164,7 +164,7 @@ namespace Reinterop
                 {
                     invocation = new[]
                     {
-                        $"void* reinteropException = nullptr;",
+                        $"REINTEROP_TRACE(); void* reinteropException = nullptr;",
                         $"{getType.GenericArguments.FirstOrDefault().GetFullyQualifiedName()} result;",
                         $"std::uint8_t resultIsValid = Field_get_{field.Name}({string.Join(", ", interopGetParametersCall)});",
                         $"if (reinteropException != nullptr) {{",
@@ -177,7 +177,7 @@ namespace Reinterop
                 {
                     invocation = new[]
                     {
-                        $"void* reinteropException = nullptr;",
+                        $"REINTEROP_TRACE(); void* reinteropException = nullptr;",
                         $"{getType.GetFullyQualifiedName()} result;",
                         $"Field_get_{field.Name}({string.Join(", ", interopGetParametersCall)});",
                         $"if (reinteropException != nullptr) {{",
@@ -211,7 +211,7 @@ namespace Reinterop
                 Content:
                     $$"""
                     void {{owner}}::{{field.Name}}({{setType.GetFullyQualifiedName()}} value){{(field.IsStatic ? "" : " const")}} {
-                        void* reinteropException = nullptr;
+                        REINTEROP_TRACE(); void* reinteropException = nullptr;
                         Field_set_{{field.Name}}({{interopSetParametersCall}}, &reinteropException);
                         if (reinteropException != nullptr) {
                             throw {{context.ReinteropNamespace}}::ReinteropNativeException({{context.SystemNamespace}}::Exception({{context.ReinteropNamespace}}::ObjectHandle(reinteropException)));
