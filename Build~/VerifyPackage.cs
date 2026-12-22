@@ -76,11 +76,6 @@ namespace Build
                     .Where(library => PackageLayout.FindNativeLibrary(packageRoot, library).Count == 0)
                     .Select(library => library.ToString())
                     .ToList();
-                List<string> missingMetas = slice.NativeLibraries
-                    .SelectMany(library => PackageLayout.FindNativeLibrary(packageRoot, library))
-                    .Where(file => !File.Exists(file + ".meta"))
-                    .Select(file => Path.GetRelativePath(packageRoot, file).Replace('\\', '/'))
-                    .ToList();
                 bool isRequired = required.Contains(slice);
 
                 if (count == 0 && missingLibraries.Count == slice.NativeLibraries.Length && !isRequired)
@@ -95,8 +90,6 @@ namespace Build
                     errors.Add($"{label}: no generated file has an '#if {slice.Condition}' block, so the package doesn't compile there.");
                 foreach (string library in missingLibraries)
                     errors.Add($"{label}: {library} is missing, so the native library can't load there.");
-                foreach (string file in missingMetas)
-                    errors.Add($"{label}: {file} has no .meta file, so Unity ignores it in an installed package.");
             }
 
             // Every Editor compiles the same bindings, because nothing that
@@ -131,6 +124,12 @@ namespace Build
                     }
                 }
             }
+
+            // Unity loads a native library on the platforms its .meta file
+            // names, not by its folder, so a library without the settings its
+            // folder calls for loads in the wrong Editor or player, or in
+            // several at once.
+            errors.AddRange(PackageLayout.CheckNativeLibraryMetas(packageRoot));
 
             return errors;
         }
