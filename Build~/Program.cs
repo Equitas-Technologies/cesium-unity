@@ -164,9 +164,12 @@ namespace Build
                     List<string> problems = CombinePackages.Run(roots, merged, Console.Out);
                     if (problems.Count == 0)
                     {
-                        PackageLayout.WriteMissingEditorLibraryMetas(merged, Console.Out);
+                        // The packages may have been built before their
+                        // libraries' settings were written from their folders.
+                        problems = PackageLayout.WriteNativeLibraryMetas(merged, Console.Out);
                         Console.WriteLine();
-                        problems = VerifyPackage.Run(merged, required, Console.Out);
+                        if (problems.Count == 0)
+                            problems = VerifyPackage.Run(merged, required, Console.Out);
                     }
                     if (problems.Count == 0 && tarball)
                         CombinePackages.WriteTarball(merged, output);

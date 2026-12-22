@@ -403,7 +403,10 @@ namespace Build
 
                 Console.WriteLine("**** Copying the rest of the package");
                 CopyPackageContents(Utility.PackageRoot, outputPackagePath);
-                PackageLayout.WriteMissingEditorLibraryMetas(outputPackagePath, Console.Out);
+                Console.WriteLine("**** Writing the native libraries' importer settings");
+                List<string> unplaced = PackageLayout.WriteNativeLibraryMetas(outputPackagePath, Console.Out);
+                if (unplaced.Count > 0)
+                    throw new InvalidOperationException(string.Join(Environment.NewLine, unplaced));
 
                 Console.WriteLine("**** Verifying the package's generated bindings and native libraries");
                 List<PackageLayout.Slice> built = options.Platforms
